@@ -1,0 +1,41 @@
+// Run from the project root: node tools/validate-bank.js
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+const root = path.resolve(__dirname, "..");
+const ctx = { window: {} };
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(path.join(root, "data", "chapters.js"), "utf8"), ctx);
+for (let i = 1; i <= 8; i++) {
+  vm.runInContext("var OS_BANK = window.OS_BANK;\n" + fs.readFileSync(path.join(root, "data", "ch" + i + ".js"), "utf8"), ctx);
+}
+
+const bank = ctx.window.OS_BANK;
+const questions = bank.questions;
+const errors = [];
+const ids = new Set();
+for (const q of questions) {
+  if (ids.has(q.id)) errors.push("duplicate id: " + q.id);
+  ids.add(q.id);
+  for (const key of ["id", "ch", "topic", "type", "diff", "q", "opts", "a", "exp", "src"]) {
+    if (q[key] === undefined) errors.push(q.id + ": missing " + key);
+  }
+  if (!Array.isArray(q.opts) || q.opts.length < 2) errors.push(q.id + ": opts");
+  if (!Array.isArray(q.a) || !q.a.length) errors.push(q.id + ": a");
+  for (const answer of q.a || []) {
+    if (answer < 0 || answer >= q.opts.length) errors.push(q.id + ": answer out of range");
+  }
+  if (q.type === "single" && q.a.length !== 1) errors.push(q.id + ": single must have one answer");
+  if (q.type === "multi" && q.a.length < 2) errors.push(q.id + ": multi must have at least two answers");
+  if (q.type === "judge" && (q.opts.length !== 2 || q.a.length !== 1)) errors.push(q.id + ": judge format");
+}
+
+const byCh = {};
+const byType = {};
+for (const q of questions) {
+  byCh[q.ch] = (byCh[q.ch] || 0) + 1;
+  byType[q.type] = (byType[q.type] || 0) + 1;
+}
+console.log(JSON.stringify({ total: questions.length, byCh, byType, errors }, null, 2));
+if (errors.length) process.exit(1);

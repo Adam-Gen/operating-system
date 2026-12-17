@@ -1,0 +1,2756 @@
+(function () {
+  "use strict";
+
+  const BANK = window.OS_BANK;
+  if (!BANK || !Array.isArray(BANK.questions) || !BANK.questions.length) {
+    document.getElementById("app").innerHTML = '<div class="wrap" style="padding:80px 0"><h1>题库加载失败</h1><p>请确认 data/ch1.js 至 data/ch8.js 与 index.html 位于同一目录。</p></div>';
+    return;
+  }
+
+  const CHAPTERS = BANK.chapters;
+  const RAW = BANK.questions;
+  const BY_ID = new Map(RAW.map((q) => [q.id, q]));
+  const BY_CH = Array.from({ length: CHAPTERS.length + 1 }, () => []);
+  RAW.forEach((q) => BY_CH[q.ch].push(q));
+  const CH_MAP = new Map(CHAPTERS.map((c) => [c.id, c]));
+  const STORAGE_KEY = "kernel-os-v1";
+  const DAY = 86400000;
+  const INTERVALS = [0, 1, 3, 7, 14, 30];
+  const PAGE_SIZE = 10;
+  const TYPE_NAME = { single: "单选", multi: "多选", judge: "判断" };
+  const DIFF_NAME = { 1: "基础", 2: "进阶", 3: "挑战" };
+  const LETTERS = ["A", "B", "C", "D", "E", "F"];
+
+  const app = document.getElementById("app");
+  const siteHeader = document.getElementById("site-header");
+  const mainEl = document.getElementById("main");
+  const siteFooter = document.getElementById("site-footer");
+  const modalRoot = document.getElementById("modal-root");
+  const toastRegion = document.getElementById("toast-region");
+  const mobileMenu = document.getElementById("mobile-menu");
+  const menuToggle = document.getElementById("menu-toggle");
+  const body = document.body;
+
+  const ui = {
+    bank: { search: "", ch: "all", type: "all", status: "all", page: 1 },
+    mistakeFilter: "all"
+  };
+
+  let route = "home";
+  let modalOpen = false;
+  let lastFocused = null;
+  let lastModalTrigger = null;
+  let pendingConfirm = null;
+  let timerId = null;
+  let autoFinishing = false;
+  let storageWarned = false;
+
+  /* ------------------------------------------------------------------------
+     Basic helpers
+     ------------------------------------------------------------------------ */
+  function esc(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function icon(name, cls) {
+    return '<svg class="' + (cls || "") + '" aria-hidden="true"><use href="#i-' + name + '"></use></svg>';
+  }
+
+  function pad2(n) {
+    return String(n).padStart(2, "0");
+  }
+
+  function clamp(n, min, max) {
+    return Math.max(min, Math.min(max, n));
+  }
+
+  function dateKey(ts) {
+    const d = ts == null ? new Date() : new Date(ts);
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+  }
+
+  function shortDate(ts) {
+    const d = new Date(ts);
+    return (d.getMonth() + 1) + "月" + d.getDate() + "日";
+  }
+
+  function formatTime(totalSec) {
+    const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+    const m = Math.floor(s / 60);
+    const sec = s % 60;
+    return pad2(m) + ":" + pad2(sec);
+  }
+
+  function typeTagClass(type) {
+    if (type === "multi") return "blue";
+    if (type === "judge") return "green";
+    return "";
+  }
+
+  function chartTime(sec) {
+    const s = Math.max(0, Math.round(sec || 0));
+    if (s < 60) return s + " 秒";
+    const m = Math.floor(s / 60);
+    const rest = s % 60;
+    return rest ? m + " 分 " + rest + " 秒" : m + " 分钟";
+  }
+
+  function debounce(fn, wait) {
+    let t = 0;
+    return function () {
+      const args = arguments;
+      clearTimeout(t);
+      t = setTimeout(() => fn.apply(null, args), wait);
+    };
+  }
+
+  function hashString(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function shuffleWith(arr, rng) {
+    const out = arr.slice();
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = out[i];
+      out[i] = out[j];
+      out[j] = tmp;
+    }
+    return out;
+  }
+
+  function seededTime() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  }
+
+  /* ------------------------------------------------------------------------
+     Question preparation & grading
+     ------------------------------------------------------------------------ */
+  function prepareQuestion(raw, salt) {
+    const idx = raw.opts.map((_, i) => i);
+    const order = raw.type === "judge" ? idx : shuffleWith(idx, mulberry32(hashString(raw.id + "|" + salt)));
+    const reverse = new Map(order.map((orig, disp) => [orig, disp]));
+    const opts = order.map((orig) => raw.opts[orig]);
+    const answer = raw.a.map((orig) => reverse.get(orig)).sort((a, b) => a - b);
+    return Object.assign({}, raw, { order: order, opts: opts, answer: answer });
+  }
+
+  function normalizeSelection(sel, q) {
+    const arr = Array.from(new Set((sel || []).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n < q.opts.length)));
+    arr.sort((a, b) => a - b);
+    return q.type === "multi" ? arr : arr.slice(0, 1);
+  }
+
+  function sameSet(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+
+  function selectedFor(s, q) {
+    if (s.answers && s.answers[q.id] && (s.submitted[q.id] || !s.immediate)) return s.answers[q.id];
+    return (s.selections && s.selections[q.id]) || [];
+  }
+
+  function currentQuestion(s) {
+    return s.questions[clamp(s.index, 0, s.questions.length - 1)];
+  }
+
+  function letterList(indexes) {
+    return (indexes || []).map((i) => LETTERS[i] || "?").join("、");
+  }
+
+  function answerText(q, indexes) {
+    const list = indexes || [];
+    if (!list.length) return "未作答";
+    if (q.type === "judge") return list.map((i) => q.opts[i] || "").join("、");
+    return list.map((i) => (LETTERS[i] || "?") + ". " + (q.opts[i] || "")).join("；");
+  }
+
+  function rawAnswerText(raw, originalIndexes) {
+    const list = originalIndexes || [];
+    if (!list.length) return "未作答";
+    if (raw.type === "judge") return list.map((i) => raw.opts[i] || "").join("、");
+    return list.map((i) => (LETTERS[i] || "?") + ". " + (raw.opts[i] || "")).join("；");
+  }
+
+  /* ------------------------------------------------------------------------
+     State
+     ------------------------------------------------------------------------ */
+  function defaultState() {
+    return {
+      version: 1,
+      theme: document.documentElement.dataset.theme === "dark" ? "dark" : "light",
+      srs: {},
+      attempts: [],
+      sessions: [],
+      daily: {},
+      bookmarks: [],
+      mistakes: {},
+      current: null,
+      settings: { dailyGoal: 20 },
+      createdAt: Date.now()
+    };
+  }
+
+  function loadState() {
+    const base = defaultState();
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return base;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") return base;
+      const merged = Object.assign(base, parsed);
+      merged.settings = Object.assign({ dailyGoal: 20 }, parsed.settings || {});
+      merged.srs = parsed.srs && typeof parsed.srs === "object" ? parsed.srs : {};
+      merged.attempts = Array.isArray(parsed.attempts) ? parsed.attempts : [];
+      merged.sessions = Array.isArray(parsed.sessions) ? parsed.sessions : [];
+      merged.daily = parsed.daily && typeof parsed.daily === "object" ? parsed.daily : {};
+      merged.bookmarks = Array.isArray(parsed.bookmarks) ? parsed.bookmarks.filter((id) => BY_ID.has(id)) : [];
+      merged.mistakes = parsed.mistakes && typeof parsed.mistakes === "object" ? parsed.mistakes : {};
+      merged.theme = parsed.theme === "dark" ? "dark" : "light";
+      if (![10, 15, 20, 30].includes(Number(merged.settings.dailyGoal))) merged.settings.dailyGoal = 20;
+      if (merged.current && Array.isArray(merged.current.questions) && !merged.current.finished) {
+        merged.current.activeSince = null;
+        merged.current.elapsedBase = Number(merged.current.elapsedBase) || 0;
+      }
+      return merged;
+    } catch (err) {
+      return base;
+    }
+  }
+
+  let state = loadState();
+
+  function warnStorage() {
+    if (storageWarned) return;
+    storageWarned = true;
+    toast("浏览器禁用了本地存储，本次进度只在当前页面保留。", "error");
+  }
+
+  function elapsedOf(s) {
+    if (!s) return 0;
+    return (Number(s.elapsedBase) || 0) + (s.activeSince ? (Date.now() - s.activeSince) / 1000 : 0);
+  }
+
+  function syncElapsed(s) {
+    if (!s || s.finished) return;
+    if (s.activeSince) {
+      s.elapsedBase = elapsedOf(s);
+      s.activeSince = Date.now();
+    }
+  }
+
+  function pauseCurrent() {
+    const s = state.current;
+    if (!s || s.finished) return;
+    if (s.activeSince) {
+      s.elapsedBase = elapsedOf(s);
+      s.activeSince = null;
+    }
+  }
+
+  function resumeCurrent() {
+    const s = state.current;
+    if (!s || s.finished) return;
+    if (!s.activeSince) s.activeSince = Date.now();
+  }
+
+  function saveState() {
+    try {
+      if (state.current && !state.current.finished) syncElapsed(state.current);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (err) {
+      warnStorage();
+    }
+  }
+
+  function liveCurrent() {
+    return state.current && !state.current.finished ? state.current : null;
+  }
+
+  function applyTheme() {
+    document.documentElement.dataset.theme = state.theme;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", state.theme === "dark" ? "#0b0f0d" : "#f2efe7");
+    const use = document.getElementById("theme-icon");
+    if (use) use.setAttribute("href", state.theme === "dark" ? "#i-sun" : "#i-moon");
+    const btn = document.getElementById("theme-toggle");
+    if (btn) btn.setAttribute("aria-label", state.theme === "dark" ? "切换到浅色模式" : "切换到深色模式");
+  }
+
+  /* ------------------------------------------------------------------------
+     Learning analytics
+     ------------------------------------------------------------------------ */
+  function overallStats() {
+    let seen = 0;
+    let mastered = 0;
+    let correct = 0;
+    let attempts = 0;
+    RAW.forEach((q) => {
+      const s = state.srs[q.id];
+      if (!s) return;
+      seen += 1;
+      if ((s.level || 0) >= 3) mastered += 1;
+      correct += s.correct || 0;
+      attempts += (s.correct || 0) + (s.wrong || 0);
+    });
+    return {
+      total: RAW.length,
+      seen: seen,
+      unseen: RAW.length - seen,
+      mastered: mastered,
+      accuracy: attempts ? correct / attempts : null,
+      attempts: attempts
+    };
+  }
+
+  function dueQuestions() {
+    const now = Date.now();
+    return RAW
+      .filter((q) => state.srs[q.id] && Number(state.srs[q.id].due || 0) <= now)
+      .sort((a, b) => Number(state.srs[a.id].due) - Number(state.srs[b.id].due));
+  }
+
+  function chapterStats(chId) {
+    const list = BY_CH[chId] || [];
+    let seen = 0;
+    let mastered = 0;
+    let correct = 0;
+    let attempts = 0;
+    list.forEach((q) => {
+      const s = state.srs[q.id];
+      if (!s) return;
+      seen += 1;
+      if ((s.level || 0) >= 3) mastered += 1;
+      correct += s.correct || 0;
+      attempts += (s.correct || 0) + (s.wrong || 0);
+    });
+    return { total: list.length, seen: seen, mastered: mastered, accuracy: attempts ? correct / attempts : null, attempts: attempts };
+  }
+
+  function chapterAttemptStats() {
+    const map = {};
+    CHAPTERS.forEach((c) => { map[c.id] = { total: 0, correct: 0 }; });
+    state.attempts.forEach((a) => {
+      const q = BY_ID.get(a.qid);
+      if (!q) return;
+      if (!map[q.ch]) map[q.ch] = { total: 0, correct: 0 };
+      map[q.ch].total += 1;
+      if (a.ok) map[q.ch].correct += 1;
+    });
+    return map;
+  }
+
+  function weakestChapter() {
+    const map = chapterAttemptStats();
+    let best = null;
+    CHAPTERS.forEach((c) => {
+      const st = chapterStats(c.id);
+      const a = map[c.id];
+      const acc = a && a.total ? a.correct / a.total : null;
+      const candidate = { id: c.id, name: c.name, short: c.short, accuracy: acc, remaining: st.total - st.mastered, total: st.total, seen: st.seen };
+      if (!best) { best = candidate; return; }
+      const aScore = acc == null ? 2 : acc;
+      const bScore = best.accuracy == null ? 2 : best.accuracy;
+      if (aScore < bScore || (aScore === bScore && candidate.remaining > best.remaining)) best = candidate;
+    });
+    return best;
+  }
+
+  function streakDays() {
+    const days = new Set(Object.keys(state.daily).filter((k) => (state.daily[k] || {}).total > 0));
+    let cursor = new Date();
+    if (!days.has(dateKey(cursor))) cursor.setDate(cursor.getDate() - 1);
+    let count = 0;
+    while (days.has(dateKey(cursor))) {
+      count += 1;
+      cursor.setDate(cursor.getDate() - 1);
+    }
+    return count;
+  }
+
+  function lastNDays(n) {
+    const out = [];
+    const base = new Date();
+    base.setHours(12, 0, 0, 0);
+    for (let i = n - 1; i >= 0; i--) {
+      const d = new Date(base);
+      d.setDate(base.getDate() - i);
+      const key = dateKey(d);
+      const rec = state.daily[key] || { total: 0, correct: 0 };
+      out.push({
+        key: key,
+        label: n > 7 ? (d.getMonth() + 1) + "/" + d.getDate() : "日一二三四五六"[d.getDay()],
+        count: rec.total || 0,
+        correct: rec.correct || 0,
+        isToday: i === 0
+      });
+    }
+    return out;
+  }
+
+  function topicStats() {
+    const map = {};
+    state.attempts.forEach((a) => {
+      const q = BY_ID.get(a.qid);
+      if (!q) return;
+      if (!map[q.topic]) map[q.topic] = { topic: q.topic, total: 0, correct: 0, ch: q.ch };
+      map[q.topic].total += 1;
+      if (a.ok) map[q.topic].correct += 1;
+    });
+    return Object.values(map).sort((a, b) => {
+      const aa = a.correct / a.total;
+      const bb = b.correct / b.total;
+      if (a.total >= 2 && b.total < 2) return -1;
+      if (a.total < 2 && b.total >= 2) return 1;
+      return aa - bb || b.total - a.total;
+    });
+  }
+
+  function pickBalancedFrom(pool, count, rng) {
+    if (count <= 0) return [];
+    const groups = new Map();
+    pool.forEach((q) => {
+      if (!groups.has(q.ch)) groups.set(q.ch, []);
+      groups.get(q.ch).push(q);
+    });
+    const keys = shuffleWith(Array.from(groups.keys()), rng);
+    keys.forEach((k) => {
+      groups.set(k, shuffleWith(groups.get(k), rng));
+    });
+    const out = [];
+    let progress = true;
+    while (out.length < count && progress) {
+      progress = false;
+      keys.forEach((k) => {
+        if (out.length >= count) return;
+        const g = groups.get(k);
+        if (g && g.length) {
+          out.push(g.shift());
+          progress = true;
+        }
+      });
+    }
+    return out;
+  }
+
+  function dailyPlanIds(count) {
+    const limit = count || 15;
+    const rng = mulberry32(hashString(dateKey() + "|daily-plan"));
+    const ids = [];
+    const add = (id) => {
+      if (id && BY_ID.has(id) && !ids.includes(id) && ids.length < limit) ids.push(id);
+    };
+    dueQuestions().forEach((q) => add(q.id));
+    Object.keys(state.mistakes).sort((a, b) => (state.mistakes[b].ts || 0) - (state.mistakes[a].ts || 0)).forEach(add);
+    const weak = weakestChapter();
+    if (weak) {
+      shuffleWith(BY_CH[weak.id], rng).forEach((q) => {
+        if (!state.srs[q.id]) add(q.id);
+      });
+    }
+    const remaining = RAW.filter((q) => !ids.includes(q.id));
+    pickBalancedFrom(remaining, limit - ids.length, rng).forEach((q) => add(q.id));
+    if (ids.length < limit) {
+      shuffleWith(RAW, rng).forEach((q) => add(q.id));
+    }
+    return ids.slice(0, limit);
+  }
+
+  function pickChapterSession(chId, count) {
+    const limit = count || 10;
+    const rng = mulberry32(hashString(chId + "|" + (Date.now() % 1000000)));
+    const now = Date.now();
+    const scored = shuffleWith(BY_CH[chId], rng).map((q, i) => {
+      const s = state.srs[q.id];
+      let rank = 3;
+      if (!s) rank = 0;
+      else if (Number(s.due || 0) <= now) rank = 0;
+      else if ((s.level || 0) < 3) rank = 1;
+      else rank = 2;
+      return { q: q, rank: rank, r: i };
+    });
+    scored.sort((a, b) => a.rank - b.rank || a.r - b.r);
+    return scored.slice(0, limit).map((x) => x.q.id);
+  }
+
+  function randomExamIds(count) {
+    const limit = count || 20;
+    const rng = mulberry32(hashString("random-exam|" + Date.now()));
+    return pickBalancedFrom(RAW, limit, rng).map((q) => q.id);
+  }
+
+  function customSessionIds(chapters, count) {
+    const limit = count || 15;
+    const pool = RAW.filter((q) => chapters.includes(q.ch));
+    const rng = mulberry32(hashString("custom|" + Date.now() + "|" + chapters.join(",")));
+    if (chapters.length === 1) {
+      const qs = shuffleWith(pool, rng).slice(0, limit).map((q) => q.id);
+      return qs;
+    }
+    return pickBalancedFrom(pool, limit, rng).map((q) => q.id);
+  }
+
+  /* ------------------------------------------------------------------------
+     Recording answers & session lifecycle
+     ------------------------------------------------------------------------ */
+  function recordAnswer(q, selectedDisplay, meta) {
+    const picked = normalizeSelection(selectedDisplay, q);
+    const correct = picked.length > 0 && sameSet(picked, q.answer);
+    const original = picked.map((i) => q.order[i]).sort((a, b) => a - b);
+    const now = Date.now();
+    const prev = state.srs[q.id] || { level: 0, seen: 0, correct: 0, wrong: 0, due: 0, last: 0 };
+    const level = correct ? Math.min(5, (prev.level || 0) + 1) : 0;
+    state.srs[q.id] = {
+      level: level,
+      due: now + INTERVALS[level] * DAY,
+      last: now,
+      seen: (prev.seen || 0) + 1,
+      correct: (prev.correct || 0) + (correct ? 1 : 0),
+      wrong: (prev.wrong || 0) + (correct ? 0 : 1)
+    };
+    state.attempts.push({ qid: q.id, ok: correct, ts: now, ch: q.ch, type: q.type, topic: q.topic });
+    if (state.attempts.length > 6000) state.attempts.splice(0, state.attempts.length - 6000);
+    const dk = dateKey(now);
+    const day = state.daily[dk] || (state.daily[dk] = { total: 0, correct: 0, seconds: 0 });
+    day.total += 1;
+    if (correct) day.correct += 1;
+    if (correct) {
+      delete state.mistakes[q.id];
+    } else {
+      state.mistakes[q.id] = { wrong: original, ts: now, count: ((state.mistakes[q.id] || {}).count || 0) + 1 };
+    }
+    return correct;
+  }
+
+  function makeSession(opts) {
+    const id = "s" + seededTime();
+    const prepared = opts.ids.map((qid) => prepareQuestion(BY_ID.get(qid), id));
+    return {
+      id: id,
+      mode: opts.mode || "custom",
+      title: opts.title || "练习",
+      exam: !!opts.exam,
+      immediate: !opts.exam,
+      timedSec: Number(opts.timedSec) || 0,
+      questions: prepared,
+      index: 0,
+      selections: {},
+      submitted: {},
+      answers: {},
+      recorded: {},
+      elapsedBase: 0,
+      activeSince: Date.now(),
+      finished: false,
+      startedAt: Date.now(),
+      chapters: Array.from(new Set(prepared.map((q) => q.ch))),
+      returnTo: opts.returnTo || ""
+    };
+  }
+
+  function beginSession(opts) {
+    closeModal();
+    state.current = makeSession(opts);
+    autoFinishing = false;
+    saveState();
+    go("#/practice");
+  }
+
+  function requestSession(opts) {
+    if (!opts || !opts.ids || !opts.ids.length) {
+      toast("没有可用的题目。", "error");
+      return;
+    }
+    if (liveCurrent()) {
+      askConfirm({
+        title: "覆盖当前练习？",
+        copy: "你还有一场未完成的练习。开始新练习后，上一场的作答进度将不能恢复。",
+        confirmLabel: "覆盖并开始",
+        onConfirm: () => beginSession(opts)
+      });
+      return;
+    }
+    beginSession(opts);
+  }
+
+  function finishSession(auto) {
+    const s = state.current;
+    if (!s || s.finished) return;
+    if (!s.immediate) {
+      s.questions.forEach((q) => {
+        const sel = s.selections[q.id];
+        if (sel && sel.length) s.answers[q.id] = normalizeSelection(sel, q);
+      });
+    }
+    s.questions.forEach((q) => {
+      const ans = s.answers[q.id];
+      if (ans && ans.length && !s.recorded[q.id]) {
+        recordAnswer(q, ans, { mode: s.mode });
+        s.recorded[q.id] = true;
+      }
+    });
+    let correct = 0;
+    let answered = 0;
+    const byChapter = {};
+    s.questions.forEach((q) => {
+      const ans = s.answers[q.id];
+      const has = !!(ans && ans.length);
+      const ok = has && sameSet(normalizeSelection(ans, q), q.answer);
+      if (!byChapter[q.ch]) byChapter[q.ch] = { total: 0, correct: 0, answered: 0 };
+      byChapter[q.ch].total += 1;
+      if (has) {
+        answered += 1;
+        byChapter[q.ch].answered += 1;
+      }
+      if (ok) {
+        correct += 1;
+        byChapter[q.ch].correct += 1;
+      }
+    });
+    const elapsed = elapsedOf(s);
+    s.elapsedBase = elapsed;
+    s.activeSince = null;
+    s.finished = true;
+    const total = s.questions.length;
+    const score = total ? Math.round((correct / total) * 100) : 0;
+    s.result = {
+      total: total,
+      correct: correct,
+      wrong: answered - correct,
+      unanswered: total - answered,
+      score: score,
+      elapsedSec: Math.round(elapsed),
+      byChapter: byChapter,
+      finishedAt: Date.now(),
+      auto: !!auto
+    };
+    const dk = dateKey();
+    const day = state.daily[dk] || (state.daily[dk] = { total: 0, correct: 0, seconds: 0 });
+    day.seconds = (day.seconds || 0) + Math.round(elapsed);
+    state.sessions.unshift({
+      id: s.id,
+      mode: s.mode,
+      title: s.title,
+      score: score,
+      total: total,
+      correct: correct,
+      elapsedSec: Math.round(elapsed),
+      at: Date.now(),
+      chapters: s.chapters
+    });
+    if (state.sessions.length > 80) state.sessions.length = 80;
+    if (s.mode === "single") {
+      const target = s.returnTo || "#/bank";
+      const result = s.result;
+      state.current = null;
+      saveState();
+      toast(result.correct === result.total ? "这题答对了，已记入学习记录。" : "已记入错题本，稍后可以再练一次。", result.correct === result.total ? "ok" : "error");
+      go(target);
+    } else {
+      saveState();
+      go("#/result");
+    }
+  }
+
+  function submitCurrent() {
+    const s = state.current;
+    if (!s || s.finished || !s.immediate) return;
+    const q = currentQuestion(s);
+    if (s.submitted[q.id]) return;
+    const sel = normalizeSelection(s.selections[q.id], q);
+    if (!sel.length) {
+      toast("先选择一个答案，再提交。");
+      return;
+    }
+    s.answers[q.id] = sel;
+    s.submitted[q.id] = true;
+    s.recorded[q.id] = true;
+    recordAnswer(q, sel, { mode: s.mode });
+    updateHeader();
+    saveState();
+    renderPractice({ keepScroll: true, focus: "primary" });
+  }
+
+  function nextQuestion() {
+    const s = state.current;
+    if (!s || s.finished) return;
+    const q = currentQuestion(s);
+    if (s.immediate && !s.submitted[q.id]) {
+      toast("先把这一题提交，再继续。");
+      return;
+    }
+    if (s.index >= s.questions.length - 1) {
+      if (s.immediate) finishSession(false);
+      else openExamConfirm();
+      return;
+    }
+    s.index += 1;
+    saveState();
+    renderPractice({ focus: "question" });
+  }
+
+  function prevQuestion() {
+    const s = state.current;
+    if (!s || s.finished || s.index <= 0) return;
+    s.index -= 1;
+    saveState();
+    renderPractice({ focus: "question" });
+  }
+
+  function gotoQuestion(index) {
+    const s = state.current;
+    if (!s || s.finished) return;
+    const i = clamp(index, 0, s.questions.length - 1);
+    if (i === s.index) return;
+    s.index = i;
+    saveState();
+    renderPractice({ focus: "question" });
+  }
+
+  function startDaily() {
+    requestSession({
+      ids: dailyPlanIds(15),
+      mode: "daily",
+      title: "今日练习",
+      exam: false
+    });
+  }
+
+  function startChapter(chId) {
+    const c = CH_MAP.get(Number(chId));
+    if (!c) return;
+    requestSession({
+      ids: pickChapterSession(c.id, 10),
+      mode: "chapter",
+      title: `第 ${c.id} 章 · ${c.name}`,
+      exam: false
+    });
+  }
+
+  function startRandomExam() {
+    const ids = randomExamIds(20);
+    requestSession({
+      ids: ids,
+      mode: "exam",
+      title: "随机模拟卷",
+      exam: true,
+      timedSec: 20 * 72
+    });
+  }
+
+  function startMistakes() {
+    const ids = Object.keys(state.mistakes)
+      .filter((id) => BY_ID.has(id))
+      .sort((a, b) => (state.mistakes[b].ts || 0) - (state.mistakes[a].ts || 0))
+      .slice(0, 20);
+    if (!ids.length) {
+      toast("错题本还是空的，先去刷几题。");
+      return;
+    }
+    requestSession({
+      ids: ids,
+      mode: "mistakes",
+      title: "错题回炉",
+      exam: false
+    });
+  }
+
+  function startSingle(qid, returnTo) {
+    if (!BY_ID.has(qid)) return;
+    requestSession({
+      ids: [qid],
+      mode: "single",
+      title: "单题精练",
+      exam: false,
+      returnTo: returnTo || "#/bank"
+    });
+  }
+
+  /* ========================================================================
+     Views — shared fragments
+     ======================================================================== */
+  function ringSvg(percent) {
+    const p = clamp(Number(percent) || 0, 0, 100);
+    return '<svg viewBox="0 0 100 100" aria-hidden="true" data-ring="' + p + '"><circle class="ring-bg" cx="50" cy="50" r="42" pathLength="100"></circle><circle class="ring-fill" cx="50" cy="50" r="42" pathLength="100"></circle></svg>';
+  }
+
+  function animateRings(root) {
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    root.querySelectorAll(".plan-ring, .result-ring").forEach((el) => {
+      const target = el.style.getPropertyValue("--ring");
+      if (!target) return;
+      el.style.setProperty("--ring", "0");
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => el.style.setProperty("--ring", target.trim()));
+      });
+    });
+  }
+
+  function weekChartHtml(days) {
+    const max = Math.max(8, ...days.map((d) => d.count));
+    return '<div class="week-chart">' + days.map((d) => {
+      const p = d.count ? Math.max(0.08, d.count / max) : 0;
+      return '<div class="week-col ' + (d.isToday ? "is-today" : "") + '">' +
+        '<span class="week-count ' + (d.count ? "is-visible" : "") + '">' + d.count + '</span>' +
+        '<div class="week-bar"><i style="--p:' + p.toFixed(3) + '"></i></div>' +
+        '<span class="week-day">' + esc(d.label) + '</span>' +
+        '</div>';
+    }).join("") + '</div>';
+  }
+
+  function chapterRowsHtml() {
+    return CHAPTERS.map((c) => {
+      const st = chapterStats(c.id);
+      const p = st.total ? st.mastered / st.total : 0;
+      return '<button class="chapter-row" type="button" data-action="start-chapter" data-ch="' + c.id + '">' +
+        '<span class="chapter-no">' + pad2(c.id) + '</span>' +
+        '<span class="chapter-info">' +
+          '<span class="chapter-info-top"><span class="chapter-name">' + esc(c.name) + '</span><span class="tag chapter-mini">' + esc(c.lectures) + '</span></span>' +
+          '<span class="chapter-desc">' + esc(c.blurb) + '</span>' +
+        '</span>' +
+        '<span class="chapter-progress">' +
+          '<span class="chapter-progress-top"><span>已掌握</span><strong>' + st.mastered + ' / ' + st.total + '</strong></span>' +
+          '<span class="bar-track"><i class="bar-fill" style="--p:' + p.toFixed(3) + '"></i></span>' +
+        '</span>' +
+        '<span class="chapter-arrow">' + icon("arrow-up-right") + '</span>' +
+      '</button>';
+    }).join("");
+  }
+
+  function emptyState(opts) {
+    return '<div class="empty-state">' +
+      '<span class="empty-mark">' + icon(opts.icon || "book-open") + '</span>' +
+      '<h2>' + esc(opts.title) + '</h2>' +
+      '<p>' + esc(opts.copy) + '</p>' +
+      (opts.buttons || "") +
+      '</div>';
+  }
+
+  function buildHomePlan(o, due, mistakeCount, current) {
+    if (current) {
+      const answered = current.questions.filter((q) => {
+        const a = current.answers[q.id];
+        const sel = current.selections[q.id];
+        return (a && a.length) || (sel && sel.length);
+      }).length;
+      return {
+        title: "上次的练习，还差一点。",
+        copy: "「" + current.title + "」的作答进度已经保存在本机，计时也停在离开的地方。",
+        pills: [current.title, answered + " / " + current.questions.length + " 已作答", "进度已保存"],
+        action: "resume-session",
+        data: "",
+        cta: "继续上次练习",
+        foot: "进度只保存在本机，随时可以接着刷。"
+      };
+    }
+    if (due.length || mistakeCount) {
+      return {
+        title: "先把到期复习清掉。",
+        copy: "间隔复习把今天该回看的题排在了最前面，再混入少量新题，把记忆重新钉牢。",
+        pills: [due.length + " 道到期复习", mistakeCount + " 道错题回炉", "约 15 分钟"],
+        action: "start-daily",
+        data: "",
+        cta: "开始今日练习",
+        foot: "按到期时间排序，先清旧账。"
+      };
+    }
+    if (o.seen === 0) {
+      return {
+        title: "先摸底 15 题，找到你的起点。",
+        copy: "从 8 章中均衡抽题，答完立刻看到解析、出处和章节掌握度，不用先做计划。",
+        pills: ["8 章均衡抽题", "15 道精选题", "含解析与出处"],
+        action: "start-daily",
+        data: "",
+        cta: "开始今日练习",
+        foot: "答完自动生成正确率与章节掌握度。"
+      };
+    }
+    const weak = weakestChapter();
+    if (weak && weak.remaining > 0) {
+      return {
+        title: "下一块硬骨头：" + weak.short + "。",
+        copy: "第 " + weak.id + " 章「" + weak.name + "」还有 " + weak.remaining + " 道题尚未掌握。集中练 10 题，比重刷整本题库更划算。",
+        pills: ["第 " + weak.id + " 章 · " + weak.short, weak.remaining + " 道待掌握", "约 10 分钟"],
+        action: "start-chapter",
+        data: ' data-ch="' + weak.id + '"',
+        cta: "开始第 " + weak.id + " 章",
+        foot: "薄弱章节按历史正确率与未掌握题量计算。"
+      };
+    }
+    return {
+      title: "手感不错，保持一轮。",
+      copy: "八章都已经建立掌握度。用 15 道混合题保持调度感，顺便触发到期复习。",
+      pills: ["跨章节混合", "15 道题", "到期优先"],
+      action: "start-daily",
+      data: "",
+      cta: "保持手感 15 题",
+      foot: "间隔复习会自动帮你安排下一次回看。"
+    };
+  }
+
+  /* ========================================================================
+     Home
+     ======================================================================== */
+  function renderHome() {
+    const o = overallStats();
+    const due = dueQuestions();
+    const mistakeCount = Object.keys(state.mistakes).filter((id) => BY_ID.has(id)).length;
+    const current = liveCurrent();
+    const todayCount = (state.daily[dateKey()] || {}).total || 0;
+    const goal = state.settings.dailyGoal || 20;
+    const goalPct = clamp((todayCount / goal) * 100, 0, 100);
+    const streak = streakDays();
+    const plan = buildHomePlan(o, due, mistakeCount, current);
+    const week = lastNDays(7);
+    const weekTotal = week.reduce((sum, d) => sum + d.count, 0);
+    const duePreview = due.slice(0, 3);
+    const acc = o.accuracy == null ? null : Math.round(o.accuracy * 100);
+
+    const heroPrimary = current
+      ? '<button class="btn btn-primary" type="button" data-action="resume-session">继续上次练习' + icon("arrow-right") + '</button>' +
+        '<button class="btn btn-outline" type="button" data-action="start-daily">开始今日练习</button>'
+      : '<button class="btn btn-primary" type="button" data-action="start-daily">开始今日练习' + icon("arrow-right") + '</button>' +
+        '<button class="btn btn-outline" type="button" data-action="open-setup">' + icon("layers") + '组一套随机卷</button>';
+
+    const todayPanel = duePreview.length
+      ? '<ul class="today-list">' + duePreview.map((q) => {
+          const c = CH_MAP.get(q.ch);
+          return '<li><span class="today-dot"></span><span class="today-text">' + esc(q.topic) + ' · ' + esc(q.q) + '</span><small>' + esc(c ? c.short : "") + '</small></li>';
+        }).join("") + '</ul>' +
+        '<div class="today-foot"><span>还有 ' + Math.max(0, due.length - duePreview.length) + ' 道到期复习</span><button class="text-link" type="button" data-action="start-daily">全部开始 ' + icon("arrow-right") + '</button></div>'
+      : '<div class="today-empty"><span class="today-empty-mark">' + icon("target") + '</span><p>今天没有到期复习。<br>做一套题，给明天留一点复习素材。</p></div>' +
+        '<button class="btn btn-soft btn-wide btn-sm" type="button" data-action="start-random-exam">' + icon("shuffle") + '随机模拟卷</button>';
+
+    return '<div class="view home-view">' +
+      '<section class="hero">' +
+        '<div class="hero-copy">' +
+          '<p class="eyebrow reveal" style="--d:0ms"><span class="dot"></span>2026 期末冲刺 · 操作系统刷题系统</p>' +
+          '<h1 class="hero-title">' +
+            '<span class="hero-line reveal" style="--d:50ms">把操作系统，</span>' +
+            '<span class="hero-line reveal" style="--d:100ms">刷成<span class="mark">肌肉记忆</span></span>' +
+          '</h1>' +
+          '<p class="hero-lede reveal" style="--d:170ms">从 <strong>22 份课堂课件</strong>里整理出 <strong>' + RAW.length + ' 道题</strong>。每道题都有解析、课件出处和复习节奏，让练习不再是“做过就忘”。</p>' +
+          '<div class="hero-actions reveal" style="--d:230ms">' + heroPrimary + '</div>' +
+          '<div class="hero-meta reveal" style="--d:290ms">' +
+            '<span><strong>' + RAW.length + '</strong>道精选题</span>' +
+            '<span><strong>8</strong>章全覆盖</span>' +
+            '<span><strong>22</strong>份课件出处</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="hero-stage">' +
+          '<div class="stage-wrap">' +
+            '<div class="stage-slab" aria-hidden="true"></div>' +
+            '<div class="stage-orbit" aria-hidden="true"></div>' +
+            '<div class="stage-sticker" aria-hidden="true">2026<br>FINAL<br>SPRINT</div>' +
+            '<div class="stage-note" aria-hidden="true"><i></i>22 份课件 · 100% 对齐</div>' +
+            '<div class="deck-wrap" id="demo-deck">' +
+              '<div class="deck-card back-2" aria-hidden="true"></div>' +
+              '<div class="deck-card back-1" aria-hidden="true"></div>' +
+              '<article class="deck-card front" aria-label="今日一题示例">' +
+                '<div class="deck-top"><span class="mono-label">今日一题 / FREE DEMO</span><span class="deck-chip">进程与线程</span></div>' +
+                '<p class="deck-q">某进程的时间片用完了，它会进入什么状态？</p>' +
+                '<div class="deck-options" role="group" aria-label="示例题选项">' +
+                  '<button class="deck-opt" type="button" data-demo-answer="0" data-demo-opt="0"><span class="opt-key">A</span><span>阻塞态</span></button>' +
+                  '<button class="deck-opt" type="button" data-demo-answer="1" data-demo-opt="1"><span class="opt-key">B</span><span>就绪态</span></button>' +
+                  '<button class="deck-opt" type="button" data-demo-answer="2" data-demo-opt="2"><span class="opt-key">C</span><span>终止态</span></button>' +
+                  '<button class="deck-opt" type="button" data-demo-answer="3" data-demo-opt="3"><span class="opt-key">D</span><span>创建态</span></button>' +
+                '</div>' +
+                '<div class="deck-foot" id="demo-foot"><span class="deck-foot-icon">' + icon("arrow-right") + '</span><span>点一个选项，直接看反馈</span></div>' +
+              '</article>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</section>' +
+
+      '<section class="home-section wrap" id="dashboard">' +
+        '<div class="section-head">' +
+          '<div><p class="eyebrow"><span class="dot"></span>你的学习驾驶舱</p><h2>今天，<br class="mobile-break">先拿下最该拿的分。</h2></div>' +
+          '<div class="section-head-aside"><button class="btn btn-outline btn-sm" type="button" data-action="open-setup">' + icon("sliders") + '自定义组卷</button></div>' +
+        '</div>' +
+        '<div class="dash-grid">' +
+          '<article class="plan-card">' +
+            '<div class="plan-top"><span class="plan-label">今日计划 / DAILY RUN</span><span class="plan-time">' + icon("clock") + '约 15 分钟</span></div>' +
+            '<div class="plan-body">' +
+              '<div><h3>' + esc(plan.title) + '</h3><p>' + esc(plan.copy) + '</p></div>' +
+              '<div class="plan-ring" style="--ring:' + goalPct.toFixed(1) + '">' + ringSvg(goalPct) + '<div class="plan-ring-text"><strong>' + todayCount + '/' + goal + '</strong><small>今日进度</small></div></div>' +
+            '</div>' +
+            '<ul class="plan-checklist">' + plan.pills.map((p) => '<li>' + esc(p) + '</li>').join("") + '</ul>' +
+            '<div class="plan-foot"><button class="btn btn-dark" type="button" data-action="' + plan.action + '"' + plan.data + '>' + esc(plan.cta) + icon("arrow-right") + '</button><small>' + esc(plan.foot) + '</small></div>' +
+          '</article>' +
+          '<div class="stat-grid">' +
+            '<article class="stat-card"><div class="stat-top"><span class="mono-label">MASTERED</span><span class="stat-icon">' + icon("target") + '</span></div><div><p class="stat-value">' + o.mastered + '<small>/ ' + RAW.length + '</small></p><p class="stat-note">' + (o.seen ? o.seen + ' 题已开始 · 连续答对 3 次记为掌握' : "还没有作答记录，先刷一组") + '</p></div></article>' +
+            '<article class="stat-card"><div class="stat-top"><span class="mono-label">ACCURACY</span><span class="stat-icon">' + icon("chart") + '</span></div><div><p class="stat-value">' + (acc == null ? "—" : acc + '<small>%</small>') + '</p><p class="stat-note">' + (o.attempts ? "累计作答 " + o.attempts + " 次" : "完成练习后开始统计") + '</p></div></article>' +
+            '<article class="stat-card"><div class="stat-top"><span class="mono-label">STREAK</span><span class="stat-icon">' + icon("flame") + '</span></div><div><p class="stat-value">' + streak + '<small>天</small></p><p class="stat-note">' + (streak ? "今日已完成 " + todayCount + " 题" : "完成一组练习，点亮第一天") + '</p></div></article>' +
+            '<article class="stat-card"><div class="stat-top"><span class="mono-label">DUE REVIEW</span><span class="stat-icon">' + icon("rotate") + '</span></div><div><p class="stat-value">' + due.length + '<small>题</small></p><p class="stat-note">错题本 ' + mistakeCount + ' 题 · 到期优先回看</p></div></article>' +
+          '</div>' +
+        '</div>' +
+        '<div class="dash-lower">' +
+          '<div class="panel-card">' +
+            '<div class="panel-head"><div><p class="eyebrow">CHAPTER MAP</p><h3>八章进度</h3><p>从引论到磁盘，每一章都标好了位置。</p></div><button class="text-link" type="button" data-action="open-setup">组一套专属卷 ' + icon("arrow-right") + '</button></div>' +
+            '<div class="chapter-list">' + chapterRowsHtml() + '</div>' +
+          '</div>' +
+          '<div class="side-stack">' +
+            '<div class="panel-card activity-panel">' +
+              '<div class="panel-head"><div><p class="eyebrow">7-DAY PULSE</p><h3>本周节律</h3></div><span class="tag">' + streak + ' 天连续</span></div>' +
+              '<p class="activity-number">' + weekTotal + '<small>题 / 近 7 天</small></p>' +
+              weekChartHtml(week) +
+              '<div class="activity-foot"><span>今日目标 ' + todayCount + ' / ' + goal + '</span><span class="bar-track"><i class="bar-fill lime" style="--p:' + (goalPct / 100).toFixed(3) + '"></i></span></div>' +
+            '</div>' +
+            '<div class="panel-card">' +
+              '<div class="panel-head"><div><p class="eyebrow">UP NEXT</p><h3>' + (duePreview.length ? "待复习队列" : "接下来") + '</h3></div><span class="mono-label">' + (duePreview.length ? due.length + " DUE" : "ALL CLEAR") + '</span></div>' +
+              todayPanel +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</section>' +
+
+      '<section class="home-section wrap">' +
+        '<div class="cta-band">' +
+          '<div class="cta-band-copy"><p class="eyebrow"><span class="dot"></span>READY WHEN YOU ARE</p><h2>题库已经摊开，<br>选一种节奏开始。</h2></div>' +
+          '<div class="cta-band-actions">' +
+            '<button class="btn btn-lime" type="button" data-action="start-daily">今日 15 题' + icon("arrow-right") + '</button>' +
+            '<button class="btn btn-band-ghost" type="button" data-action="start-random-exam">' + icon("shuffle") + '组一套随机卷</button>' +
+            '<button class="btn btn-band-ghost" type="button" data-action="open-setup">' + icon("sliders") + '自定义组卷</button>' +
+          '</div>' +
+        '</div>' +
+      '</section>' +
+    '</div>';
+  }
+
+  /* ========================================================================
+     Practice
+     ======================================================================== */
+  function timerMarkup(s) {
+    const remain = s.timedSec ? Math.max(0, s.timedSec - elapsedOf(s)) : elapsedOf(s);
+    const cls = s.timedSec ? (remain <= 60 ? " is-danger" : remain <= 300 ? " is-warning" : "") : "";
+    return '<span class="timer-pill' + cls + '" id="timer-pill">' + icon("clock") + '<span id="timer-text">' + formatTime(remain) + '</span></span>';
+  }
+
+  function optionsMarkup(s, q, selected, submitted) {
+    const correct = new Set(q.answer);
+    const selectedSet = new Set(selected);
+    const inputType = q.type === "multi" ? "checkbox" : "radio";
+    const groupRole = q.type === "multi" ? "group" : "radiogroup";
+    return '<div class="options ' + (submitted ? "is-locked" : "") + '" role="' + groupRole + '" aria-labelledby="question-title">' +
+      q.opts.map((opt, i) => {
+        let cls = "option";
+        let result = "";
+        if (submitted) {
+          if (correct.has(i)) {
+            cls += " is-correct";
+            result = '<span class="opt-result">' + icon("check") + '</span>';
+          } else if (selectedSet.has(i)) {
+            cls += " is-wrong";
+            result = '<span class="opt-result">' + icon("x") + '</span>';
+          }
+        } else if (selectedSet.has(i)) {
+          cls += " is-selected";
+        }
+        return '<label class="' + cls + '" data-option="' + i + '">' +
+          '<input type="' + inputType + '" name="answer-' + esc(q.id) + '" value="' + i + '"' +
+          (selectedSet.has(i) && !submitted ? " checked" : "") +
+          (submitted ? " disabled" : "") + '>' +
+          '<span class="opt-key">' + LETTERS[i] + '</span>' +
+          '<span class="opt-text">' + esc(opt) + '</span>' +
+          result +
+        '</label>';
+      }).join("") +
+    '</div>';
+  }
+
+  function navDotClass(s, q, i) {
+    let cls = "nav-dot";
+    if (i === s.index) cls += " is-current";
+    if (s.immediate) {
+      if (s.submitted[q.id]) cls += sameSet(s.answers[q.id] || [], q.answer) ? " is-correct" : " is-wrong";
+    } else {
+      const sel = s.selections[q.id];
+      if (sel && sel.length) cls += " is-answered";
+    }
+    return cls;
+  }
+
+  function practicePrimary(s, q, submitted, sel) {
+    const last = s.index >= s.questions.length - 1;
+    if (s.immediate) {
+      if (!submitted) {
+        return {
+          action: "submit-answer",
+          label: "提交答案",
+          icon: "check",
+          disabled: !sel.length
+        };
+      }
+      if (last) {
+        return {
+          action: "next-question",
+          label: s.mode === "single" ? "完成" : "查看结果",
+          icon: "arrow-right",
+          disabled: false
+        };
+      }
+      return { action: "next-question", label: "下一题", icon: "arrow-right", disabled: false };
+    }
+    if (last) return { action: "open-exam-confirm", label: "交卷", icon: "trophy", disabled: false };
+    return { action: "next-question", label: "下一题", icon: "arrow-right", disabled: false };
+  }
+
+  function practiceSideStats(s) {
+    if (s.immediate) {
+      const submitted = s.questions.filter((q) => s.submitted[q.id]);
+      const right = submitted.filter((q) => sameSet(s.answers[q.id] || [], q.answer)).length;
+      const wrong = submitted.length - right;
+      return {
+        rows: [
+          ["已作答", submitted.length + " / " + s.questions.length],
+          ["答对", right + " 题"],
+          ["答错", wrong + " 题"],
+          ["正确率", submitted.length ? Math.round((right / submitted.length) * 100) + "%" : "—"]
+        ]
+      };
+    }
+    const answered = s.questions.filter((q) => s.selections[q.id] && s.selections[q.id].length).length;
+    return {
+      rows: [
+        ["已作答", answered + " / " + s.questions.length],
+        ["未作答", (s.questions.length - answered) + " 题"],
+        ["当前题号", (s.index + 1) + " / " + s.questions.length]
+      ]
+    };
+  }
+
+  function renderPractice(opts) {
+    opts = opts || {};
+    const s = liveCurrent();
+    if (!s) {
+      app.innerHTML = '<div class="view practice-empty">' +
+        emptyState({
+          icon: "play",
+          title: "还没有进行中的练习",
+          copy: "先来一组 15 道混合题，或者直接开一套限时模拟卷。进度会自动保存在本机。",
+          buttons: '<div class="hero-actions" style="justify-content:center"><button class="btn btn-primary" type="button" data-action="start-daily">开始今日练习' + icon("arrow-right") + '</button><button class="btn btn-outline" type="button" data-action="start-random-exam">' + icon("shuffle") + '随机模拟卷</button></div>'
+        }) +
+      '</div>';
+      return;
+    }
+    resumeCurrent();
+    const q = currentQuestion(s);
+    const total = s.questions.length;
+    const ch = CH_MAP.get(q.ch);
+    const submitted = !!s.submitted[q.id];
+    const selected = normalizeSelection(selectedFor(s, q), q);
+    const correct = submitted && sameSet(selected, q.answer);
+    const primary = practicePrimary(s, q, submitted, selected);
+    const bookmark = state.bookmarks.includes(q.id);
+    const sideStats = practiceSideStats(s);
+    const last = s.index >= total - 1;
+    const answerLabel = q.type === "judge" ? (q.opts[q.answer[0]] || "") : letterList(q.answer);
+    const questionType = TYPE_NAME[q.type] || "单选";
+    const group = q.type === "multi" ? "多选（选出所有正确项）" : questionType;
+    const explanation = submitted
+      ? '<section class="explanation ' + (correct ? "is-correct" : "is-wrong") + '" id="explanation" aria-live="polite">' +
+          '<div class="explanation-head">' +
+            '<span class="verdict-icon">' + icon(correct ? "check" : "x") + '</span>' +
+            '<div class="explanation-title"><span class="mono-label">' + (correct ? "CORRECT" : "NOT QUITE") + '</span><h3>' + (correct ? "回答正确，继续推进。" : "差一点，把这条补上。") + '</h3></div>' +
+            '<span class="answer-key">正确答案 · ' + esc(answerLabel) + '</span>' +
+          '</div>' +
+          '<p class="explanation-text">' + esc(q.exp) + '</p>' +
+          '<div class="explanation-meta">' +
+            '<span>' + icon("book-open") + '课件出处 · ' + esc(q.src) + '</span>' +
+            '<span>' + icon("target") + '知识点 · ' + esc(q.topic) + '</span>' +
+          '</div>' +
+        '</section>'
+      : "";
+
+    const navDots = s.questions.map((qq, i) => {
+      let label = "第 " + (i + 1) + " 题";
+      if (s.immediate && s.submitted[qq.id]) label += sameSet(s.answers[qq.id] || [], qq.answer) ? "，正确" : "，错误";
+      else if (!s.immediate && s.selections[qq.id] && s.selections[qq.id].length) label += "，已作答";
+      else label += "，未作答";
+      if (i === s.index) label += "，当前题";
+      return '<button class="' + navDotClass(s, qq, i) + '" type="button" data-action="goto-question" data-index="' + i + '"' + (i === s.index ? ' aria-current="step"' : "") + ' aria-label="' + esc(label) + '">' + (i + 1) + '</button>';
+    }).join("");
+
+    const legend = s.immediate
+      ? '<div class="legend"><span><i></i>未作答</span><span><i class="lg-correct"></i>答对</span><span><i class="lg-wrong"></i>答错</span></div>'
+      : '<div class="legend"><span><i></i>未作答</span><span><i class="lg-answered"></i>已作答</span></div>';
+
+    const tip = s.immediate
+      ? '<div class="side-tip">' + icon("keyboard") + '<div><span class="tip-k"><kbd>1</kbd>–<kbd>4</kbd> 选择</span><span class="tip-k"><kbd>Enter</kbd> 提交 / 下一题</span><span class="tip-k"><kbd>←</kbd><kbd>→</kbd> 切题</span><span class="tip-k"><kbd>B</kbd> 收藏</span></div></div>'
+      : '<div class="side-tip">' + icon("info") + '<div>考试模式不会即时显示答案。交卷后统一判分，未作答按错误计入总分。</div></div>';
+
+    app.innerHTML = '<div class="view practice-view">' +
+      '<div class="practice-top">' +
+        '<div class="practice-top-left">' +
+          '<button class="exit-btn" type="button" data-action="exit-practice">' + icon("arrow-left") + '退出</button>' +
+          '<span class="practice-title">' + esc(s.title) + '</span>' +
+          '<span class="tag accent">' + (s.immediate ? "练习模式" : "考试模式") + '</span>' +
+          '<span class="tag chapter-tag">' + (ch ? "第 " + ch.id + " 章 · " + esc(ch.name) : "") + '</span>' +
+        '</div>' +
+        '<div class="practice-top-right">' +
+          timerMarkup(s) +
+          (s.immediate ? "" : '<button class="btn btn-dark btn-sm" type="button" data-action="open-exam-confirm">' + icon("trophy") + '交卷</button>') +
+        '</div>' +
+      '</div>' +
+      '<div class="practice-progress"><i style="--p:' + (total ? (s.index + 1) / total : 0).toFixed(4) + '"></i></div>' +
+      '<div class="practice-grid">' +
+        '<article class="question-pane">' +
+          '<div class="q-meta">' +
+            '<span class="q-index"><strong>' + pad2(s.index + 1) + '</strong> / ' + pad2(total) + '</span>' +
+            '<span class="tag ' + typeTagClass(q.type) + '">' + group + '</span>' +
+            '<span class="tag">' + (DIFF_NAME[q.diff] || "基础") + '</span>' +
+            '<span class="tag">' + esc(q.topic) + '</span>' +
+            '<button class="icon-btn q-bookmark ' + (bookmark ? "is-active" : "") + '" type="button" data-action="toggle-bookmark" data-qid="' + esc(q.id) + '" aria-label="' + (bookmark ? "取消收藏这道题" : "收藏这道题") + '" aria-pressed="' + (bookmark ? "true" : "false") + '">' + icon("bookmark") + '</button>' +
+          '</div>' +
+          '<h1 class="q-text" id="question-title" tabindex="-1">' + esc(q.q) + '</h1>' +
+          optionsMarkup(s, q, selected, submitted) +
+          explanation +
+          '<div class="question-actions">' +
+            '<div class="question-actions-left">' +
+              '<button class="btn btn-ghost btn-sm" type="button" data-action="prev-question"' + (s.index === 0 ? " disabled" : "") + '>' + icon("chevron-left") + '上一题</button>' +
+              '<div class="key-hints"><span><kbd>Enter</kbd> ' + (s.immediate && submitted ? "下一题" : s.immediate ? "提交" : "下一题") + '</span><span><kbd>1</kbd>–<kbd>4</kbd> 选择</span><span><kbd>B</kbd> 收藏</span></div>' +
+            '</div>' +
+            '<div class="question-actions-right">' +
+              '<button class="btn btn-primary" type="button" data-action="' + primary.action + '"' + (primary.disabled ? " disabled" : "") + '>' + esc(primary.label) + icon(primary.icon) + '</button>' +
+            '</div>' +
+          '</div>' +
+        '</article>' +
+        '<aside class="practice-side">' +
+          '<div class="side-card">' +
+            '<div class="side-card-head"><h3>题目导航</h3><span class="mono-label" id="nav-progress-text">' + (s.immediate ? Object.keys(s.submitted).length : Object.keys(s.selections).filter((id) => (s.selections[id] || []).length).length) + ' / ' + total + '</span></div>' +
+            '<div class="nav-grid">' + navDots + '</div>' +
+            legend +
+          '</div>' +
+          '<div class="side-card">' +
+            '<div class="side-card-head"><h3>' + (s.immediate ? "本轮表现" : "作答进度") + '</h3><span class="mono-label">' + (s.immediate ? "PRACTICE" : "EXAM") + '</span></div>' +
+            '<div class="side-stats">' + sideStats.rows.map((r, idx) => '<div class="side-stat-row"><span>' + esc(r[0]) + '</span><strong' + (!s.immediate && idx === 0 ? ' id="side-answered"' : "") + '>' + esc(r[1]) + '</strong></div>').join("") + '</div>' +
+          '</div>' +
+          tip +
+        '</aside>' +
+      '</div>' +
+    '</div>';
+
+    if (!opts.keepScroll) window.scrollTo(0, 0);
+    if (opts.focus === "primary") {
+      const btn = app.querySelector(".question-actions-right .btn");
+      if (btn) btn.focus({ preventScroll: true });
+    } else if (opts.focus === "question") {
+      const heading = app.querySelector("#question-title");
+      if (heading) heading.focus({ preventScroll: true });
+    }
+  }
+
+  function syncOptionUi(q) {
+    const s = state.current;
+    if (!s) return;
+    const sel = normalizeSelection(s.selections[q.id], q);
+    const labels = Array.from(app.querySelectorAll(".options .option"));
+    labels.forEach((label) => {
+      const i = Number(label.dataset.option);
+      const on = sel.includes(i);
+      label.classList.toggle("is-selected", on);
+      const input = label.querySelector("input");
+      if (input) input.checked = on;
+    });
+    const submit = app.querySelector('[data-action="submit-answer"]');
+    if (submit) submit.disabled = !sel.length;
+    if (!s.immediate) {
+      const nav = app.querySelector('.nav-dot[data-index="' + s.index + '"]');
+      if (nav) {
+        nav.classList.remove("is-current", "is-answered");
+        nav.classList.add("is-current");
+        if (sel.length) nav.classList.add("is-answered");
+        nav.setAttribute("aria-label", "第 " + (s.index + 1) + " 题，" + (sel.length ? "已作答" : "未作答") + "，当前题");
+      }
+      const count = s.questions.filter((qq) => (s.selections[qq.id] || []).length).length;
+      const navText = document.getElementById("nav-progress-text");
+      if (navText) navText.textContent = count + " / " + s.questions.length;
+      const sideAnswered = document.getElementById("side-answered");
+      if (sideAnswered) sideAnswered.textContent = count + " / " + s.questions.length;
+    }
+  }
+
+  function chooseOptionByNumber(index) {
+    const s = liveCurrent();
+    if (!s) return;
+    const q = currentQuestion(s);
+    if (s.submitted[q.id] || index < 0 || index >= q.opts.length) return;
+    const cur = normalizeSelection(s.selections[q.id], q);
+    if (q.type === "multi") {
+      const pos = cur.indexOf(index);
+      if (pos >= 0) cur.splice(pos, 1);
+      else cur.push(index);
+    } else {
+      cur.length = 0;
+      cur.push(index);
+    }
+    s.selections[q.id] = normalizeSelection(cur, q);
+    syncOptionUi(q);
+    saveState();
+  }
+
+  /* ========================================================================
+     Result
+     ======================================================================== */
+  function gradeFor(score) {
+    if (score >= 90) return { label: "内核稳定", kicker: "KERNEL STEADY", title: "这套题，<em>稳了</em>。", copy: "正确率已经进入稳定区间。把错题过一遍，然后去拿下一章。" };
+    if (score >= 75) return { label: "调度从容", kicker: "WELL SCHEDULED", title: "节奏很好，<em>再收一格</em>。", copy: "大部分知识点已经就位，剩下的失分点正是最值得回炉的地方。" };
+    if (score >= 60) return { label: "基本就绪", kicker: "ALMOST READY", title: "框架有了，<em>细节再钉牢</em>。", copy: "不必重刷整本题库，先把这一套里的错题和相关章节练透。" };
+    return { label: "回炉重造", kicker: "BACK TO THE QUEUE", title: "别急，先把<em>错题吃透</em>。", copy: "这一套暴露出的不是“不会”，而是还没形成稳定的判断。逐题看解析，再重做一次。" };
+  }
+
+  function renderResult() {
+    const s = state.current;
+    if (!s || !s.finished || !s.result) {
+      app.innerHTML = '<div class="view result-view">' +
+        emptyState({
+          icon: "trophy",
+          title: "还没有完成的练习",
+          copy: "完成一套题后，这里会显示正确率、章节表现和逐题复盘。",
+          buttons: '<button class="btn btn-primary" type="button" data-action="start-daily">开始今日练习' + icon("arrow-right") + '</button>'
+        }) +
+      '</div>';
+      return;
+    }
+    const r = s.result;
+    const grade = gradeFor(r.score);
+    const wrongItems = s.questions.filter((q) => {
+      const ans = s.answers[q.id];
+      return !(ans && ans.length) || !sameSet(normalizeSelection(ans, q), q.answer);
+    });
+    if (r.score === 100) {
+      grade.copy = "全对收官。这一套的知识点已经连成线，保持手感，去拿下一章。";
+    }
+    const chapterKeys = Object.keys(r.byChapter).map(Number).sort((a, b) => a - b);
+    const chapterRows = chapterKeys.map((id) => {
+      const st = r.byChapter[id];
+      const c = CH_MAP.get(id);
+      const p = st.total ? st.correct / st.total : 0;
+      return '<div class="result-chapter">' +
+        '<div class="result-chapter-top"><strong>第 ' + id + ' 章 · ' + esc(c ? c.name : "") + '</strong><span>' + st.correct + ' / ' + st.total + ' 正确</span></div>' +
+        '<div class="bar-track"><i class="bar-fill ' + (p >= 0.8 ? "lime" : "") + '" style="--p:' + p.toFixed(3) + '"></i></div>' +
+      '</div>';
+    }).join("");
+    const review = wrongItems.length
+      ? wrongItems.map((q) => {
+          const ans = normalizeSelection(s.answers[q.id] || [], q);
+          const hasAns = ans.length > 0;
+          return '<article class="review-item ' + (hasAns ? "" : "is-unanswered") + '">' +
+            '<div class="review-item-head">' +
+              '<span class="tag">' + (CH_MAP.get(q.ch) || {}).short + '</span>' +
+              '<span class="tag ' + typeTagClass(q.type) + '">' + (TYPE_NAME[q.type] || "单选") + '</span>' +
+              '<span class="tag">' + esc(q.topic) + '</span>' +
+              (hasAns ? "" : '<span class="tag red">未作答</span>') +
+            '</div>' +
+            '<h3>' + esc(q.q) + '</h3>' +
+            '<div class="review-answer-row">' +
+              '<span class="review-answer is-wrong">你的答案 · ' + esc(answerText(q, ans)) + '</span>' +
+              '<span class="review-answer is-correct">正确答案 · ' + esc(answerText(q, q.answer)) + '</span>' +
+            '</div>' +
+            '<p class="review-exp">' + esc(q.exp) + '</p>' +
+            '<p class="review-more mono">' + esc(q.src) + '</p>' +
+          '</article>';
+        }).join("")
+      : '<div class="review-perfect"><span class="empty-mark">' + icon("spark") + '</span><h3>这一套没有错题。</h3><p>可以直接再来一套，或者去学情页看看章节掌握度。</p></div>';
+    const retryBtn = wrongItems.length
+      ? '<button class="btn btn-primary btn-wide" type="button" data-action="retry-session-wrong">' + icon("rotate") + '重做本套 ' + wrongItems.length + ' 道错题</button>'
+      : "";
+
+    app.innerHTML = '<div class="view result-view">' +
+      '<div class="result-top">' +
+        '<div>' +
+          '<p class="eyebrow"><span class="dot"></span>' + grade.kicker + ' · SESSION COMPLETE</p>' +
+          '<h1>' + grade.title + '</h1>' +
+          '<p class="result-sub">' + esc(grade.copy) + ' 本场「' + esc(s.title) + '」共 ' + r.total + ' 题，用时 ' + chartTime(r.elapsedSec) + '。</p>' +
+        '</div>' +
+        '<div class="result-score-card">' +
+          '<div class="result-ring" style="--ring:' + r.score + '">' + ringSvg(r.score) + '<div class="result-ring-text"><strong>' + r.score + '<small>%</small></strong><span>SCORE</span></div></div>' +
+          '<span class="result-grade ' + (r.correct / Math.max(1, r.total) >= 0.75 ? "lime" : "") + '">' + grade.label + '</span>' +
+        '</div>' +
+      '</div>' +
+      '<div class="result-metrics">' +
+        '<div class="result-metric"><span class="mono-label">CORRECT</span><strong>' + r.correct + ' / ' + r.total + '</strong><small>答对题目</small></div>' +
+        '<div class="result-metric"><span class="mono-label">MISTAKES</span><strong>' + r.wrong + '</strong><small>已自动进入错题本</small></div>' +
+        '<div class="result-metric"><span class="mono-label">UNANSWERED</span><strong>' + r.unanswered + '</strong><small>交卷时未作答</small></div>' +
+        '<div class="result-metric"><span class="mono-label">TIME</span><strong>' + formatTime(r.elapsedSec) + '</strong><small>' + (r.auto ? "时间到自动交卷" : "本场用时") + '</small></div>' +
+      '</div>' +
+      '<div class="result-layout">' +
+        '<div>' +
+          '<div class="panel-head" style="margin:4px 2px 16px"><div><p class="eyebrow">REVIEW</p><h3>' + (wrongItems.length ? "错题复盘" : "复盘") + '</h3><p>' + (wrongItems.length ? "只列出需要再看一眼的题。看懂解析，比重刷一遍更有用。" : "做对的题不占版面，把注意力留给真正需要的地方。") + '</p></div></div>' +
+          '<div class="review-list">' + review + '</div>' +
+        '</div>' +
+        '<aside class="result-side">' +
+          '<div class="panel-card">' +
+            '<div class="panel-head"><div><p class="eyebrow">ACTIONS</p><h3>下一步</h3></div></div>' +
+            '<div class="result-actions">' +
+              retryBtn +
+              '<button class="btn btn-soft btn-wide" type="button" data-action="start-random-exam">' + icon("shuffle") + '再来一套随机卷</button>' +
+              '<button class="btn btn-ghost btn-wide" type="button" data-action="go-home">返回首页</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="panel-card">' +
+            '<div class="panel-head"><div><p class="eyebrow">BY CHAPTER</p><h3>章节表现</h3></div></div>' +
+            '<div class="result-chapter-list">' + chapterRows + '</div>' +
+          '</div>' +
+          '<div class="result-note">错题已经进入错题本，答对后会按间隔自动安排下一次复习。你也可以随时在「错题」里单独重做。</div>' +
+        '</aside>' +
+      '</div>' +
+    '</div>';
+    window.scrollTo(0, 0);
+  }
+
+  /* ========================================================================
+     Question bank
+     ======================================================================== */
+  function filteredBank() {
+    const f = ui.bank;
+    const needle = f.search.trim().toLowerCase();
+    let list = RAW.filter((q) => {
+      if (f.ch !== "all" && q.ch !== Number(f.ch)) return false;
+      if (f.type !== "all" && q.type !== f.type) return false;
+      const st = state.srs[q.id];
+      if (f.status === "unseen" && st) return false;
+      if (f.status === "learning" && !(st && (st.level || 0) < 3)) return false;
+      if (f.status === "mastered" && !(st && (st.level || 0) >= 3)) return false;
+      if (f.status === "wrong" && !state.mistakes[q.id]) return false;
+      if (f.status === "bookmarked" && !state.bookmarks.includes(q.id)) return false;
+      if (needle) {
+        const hay = [q.q, q.exp, q.topic, q.src, q.opts.join(" ")].join(" ").toLowerCase();
+        if (!hay.includes(needle)) return false;
+      }
+      return true;
+    });
+    if (f.status === "wrong") {
+      list = list.slice().sort((a, b) => ((state.mistakes[b.id] || {}).ts || 0) - ((state.mistakes[a.id] || {}).ts || 0));
+    }
+    return list;
+  }
+
+  function bankStatus(q) {
+    const st = state.srs[q.id];
+    if (state.mistakes[q.id]) return { label: "错题", cls: "red" };
+    if (!st) return { label: "未作答", cls: "" };
+    if ((st.level || 0) >= 3) return { label: "已掌握", cls: "green" };
+    return { label: "学习中", cls: "orange" };
+  }
+
+  function paginationHtml(total, page, pages) {
+    if (pages <= 1) return "";
+    const nums = [];
+    const push = (n) => {
+      if (!nums.includes(n) && n >= 1 && n <= pages) nums.push(n);
+    };
+    push(1);
+    for (let n = page - 1; n <= page + 1; n++) push(n);
+    push(pages);
+    nums.sort((a, b) => a - b);
+    const items = [];
+    let prev = 0;
+    nums.forEach((n) => {
+      if (prev && n - prev > 1) items.push('<span class="page-gap">…</span>');
+      items.push('<button class="page-btn ' + (n === page ? "is-current" : "") + '" type="button" data-action="bank-page" data-page="' + n + '"' + (n === page ? ' aria-current="page"' : "") + ' aria-label="第 ' + n + ' 页">' + n + '</button>');
+      prev = n;
+    });
+    return '<nav class="pagination" aria-label="题库分页">' +
+      '<button class="page-btn" type="button" data-action="bank-page" data-page="' + (page - 1) + '"' + (page <= 1 ? " disabled" : "") + ' aria-label="上一页">' + icon("chevron-left") + '</button>' +
+      items.join("") +
+      '<button class="page-btn" type="button" data-action="bank-page" data-page="' + (page + 1) + '"' + (page >= pages ? " disabled" : "") + ' aria-label="下一页">' + icon("chevron-right") + '</button>' +
+    '</nav>';
+  }
+
+  function bankListMarkup() {
+    const list = filteredBank();
+    const total = list.length;
+    const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    ui.bank.page = clamp(ui.bank.page, 1, pages);
+    const page = ui.bank.page;
+    const slice = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+    const summary = '<div class="bank-summary"><span>匹配到 <strong>' + total + '</strong> 道题 · 第 ' + page + ' / ' + pages + ' 页</span>' +
+      (ui.bank.search || ui.bank.ch !== "all" || ui.bank.type !== "all" || ui.bank.status !== "all" ? '<button class="text-link" type="button" data-action="bank-reset">' + icon("rotate") + '清空筛选</button>' : '<span class="mono-label">SORTED BY CHAPTER</span>') +
+    '</div>';
+    if (!slice.length) {
+      return summary + emptyState({
+        icon: "search",
+        title: "没有找到匹配的题目",
+        copy: "试试更短的关键词，或者清空章节、题型和状态筛选。",
+        buttons: '<button class="btn btn-primary" type="button" data-action="bank-reset">清空全部筛选</button>'
+      });
+    }
+    const rawIndex = new Map(RAW.map((q, i) => [q.id, i + 1]));
+    const items = slice.map((q) => {
+      const status = bankStatus(q);
+      const st = state.srs[q.id];
+      const bookmarked = state.bookmarks.includes(q.id);
+      const c = CH_MAP.get(q.ch);
+      const statText = st ? "答对 " + (st.correct || 0) + " · 答错 " + (st.wrong || 0) : "尚未作答";
+      return '<article class="bank-item">' +
+        '<span class="bank-no">' + String(rawIndex.get(q.id)).padStart(3, "0") + '</span>' +
+        '<div class="bank-body">' +
+          '<div class="bank-meta">' +
+            '<span class="tag">第 ' + q.ch + ' 章 · ' + esc(c ? c.short : "") + '</span>' +
+            '<span class="tag ' + typeTagClass(q.type) + '">' + (TYPE_NAME[q.type] || "单选") + '</span>' +
+            '<span class="tag ' + status.cls + '">' + status.label + '</span>' +
+          '</div>' +
+          '<p class="bank-q">' + esc(q.q) + '</p>' +
+          '<div class="bank-foot">' +
+            '<span>' + esc(q.topic) + '</span>' +
+            '<span class="bank-dot is-' + (st && (st.level || 0) >= 3 ? "correct" : state.mistakes[q.id] ? "wrong" : "") + '"></span>' +
+            '<span>' + esc(statText) + '</span>' +
+            '<span>' + esc(q.src) + '</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="bank-actions">' +
+          '<button class="icon-btn bookmark-btn ' + (bookmarked ? "is-active" : "") + '" type="button" data-action="toggle-bookmark" data-qid="' + esc(q.id) + '" aria-label="' + (bookmarked ? "取消收藏" : "收藏") + '" aria-pressed="' + (bookmarked ? "true" : "false") + '">' + icon("bookmark") + '</button>' +
+          '<button class="bank-view-btn" type="button" data-action="view-question" data-qid="' + esc(q.id) + '">查看 ' + icon("arrow-up-right") + '</button>' +
+        '</div>' +
+      '</article>';
+    }).join("");
+    return summary + '<div class="bank-list">' + items + '</div>' + paginationHtml(total, page, pages);
+  }
+
+  function updateBankList() {
+    const wrap = document.getElementById("bank-list-wrap");
+    if (wrap) wrap.innerHTML = bankListMarkup();
+  }
+
+  function renderBank() {
+    const f = ui.bank;
+    app.innerHTML = '<div class="view page-view bank-view">' +
+      '<div class="page-head">' +
+        '<div><p class="eyebrow"><span class="dot"></span>题库 / QUESTION BANK</p><h1>' + RAW.length + ' 道题，<br class="mobile-break"><em>全都有据可查</em>。</h1><p>按章节、题型、掌握状态筛选。每道题都附解析与课件出处，搜索支持题干、选项、知识点和出处。</p></div>' +
+        '<div class="page-head-aside"><button class="btn btn-outline btn-sm" type="button" data-action="open-setup">' + icon("sliders") + '按条件组卷</button></div>' +
+      '</div>' +
+      '<div class="bank-tools">' +
+        '<label class="search-box"><span class="sr-only">搜索题目</span>' + icon("search") + '<input id="bank-search" type="search" placeholder="搜索题干、知识点或出处…" value="' + esc(f.search) + '" autocomplete="off"><kbd class="search-shortcut" aria-hidden="true">/</kbd></label>' +
+        '<label class="filter-field"><span>章节 / CHAPTER</span><select id="bank-ch" aria-label="按章节筛选">' +
+          '<option value="all"' + (f.ch === "all" ? " selected" : "") + '>全部 8 章</option>' +
+          CHAPTERS.map((c) => '<option value="' + c.id + '"' + (String(f.ch) === String(c.id) ? " selected" : "") + '>第 ' + c.id + ' 章 · ' + esc(c.short) + '</option>').join("") +
+        '</select></label>' +
+        '<label class="filter-field"><span>题型 / TYPE</span><select id="bank-type" aria-label="按题型筛选">' +
+          '<option value="all"' + (f.type === "all" ? " selected" : "") + '>全部题型</option>' +
+          '<option value="single"' + (f.type === "single" ? " selected" : "") + '>单选</option>' +
+          '<option value="multi"' + (f.type === "multi" ? " selected" : "") + '>多选</option>' +
+          '<option value="judge"' + (f.type === "judge" ? " selected" : "") + '>判断</option>' +
+        '</select></label>' +
+        '<label class="filter-field"><span>状态 / STATUS</span><select id="bank-status" aria-label="按学习状态筛选">' +
+          '<option value="all"' + (f.status === "all" ? " selected" : "") + '>全部状态</option>' +
+          '<option value="unseen"' + (f.status === "unseen" ? " selected" : "") + '>未作答</option>' +
+          '<option value="learning"' + (f.status === "learning" ? " selected" : "") + '>学习中</option>' +
+          '<option value="mastered"' + (f.status === "mastered" ? " selected" : "") + '>已掌握</option>' +
+          '<option value="wrong"' + (f.status === "wrong" ? " selected" : "") + '>错题</option>' +
+          '<option value="bookmarked"' + (f.status === "bookmarked" ? " selected" : "") + '>已收藏</option>' +
+        '</select></label>' +
+      '</div>' +
+      '<div id="bank-list-wrap">' + bankListMarkup() + '</div>' +
+    '</div>';
+    const search = document.getElementById("bank-search");
+    if (search) {
+      search.addEventListener("input", debounce(() => {
+        ui.bank.search = search.value;
+        ui.bank.page = 1;
+        updateBankList();
+      }, 120));
+    }
+    const chSel = document.getElementById("bank-ch");
+    const typeSel = document.getElementById("bank-type");
+    const statusSel = document.getElementById("bank-status");
+    if (chSel) chSel.addEventListener("change", () => { ui.bank.ch = chSel.value; ui.bank.page = 1; updateBankList(); });
+    if (typeSel) typeSel.addEventListener("change", () => { ui.bank.type = typeSel.value; ui.bank.page = 1; updateBankList(); });
+    if (statusSel) statusSel.addEventListener("change", () => { ui.bank.status = statusSel.value; ui.bank.page = 1; updateBankList(); });
+  }
+
+  function openQuestionDetail(qid) {
+    const raw = BY_ID.get(qid);
+    if (!raw) return;
+    const q = prepareQuestion(raw, "bank");
+    const c = CH_MAP.get(q.ch);
+    const st = state.srs[q.id];
+    const bookmarked = state.bookmarks.includes(q.id);
+    const options = q.opts.map((opt, i) => '<div class="option is-static"><span class="opt-key">' + LETTERS[i] + '</span><span class="opt-text">' + esc(opt) + '</span></div>').join("");
+    const answerLabel = q.type === "judge" ? q.opts[q.answer[0]] : letterList(q.answer);
+    openModal(
+      '<div class="modal-panel modal-wide" role="dialog" aria-modal="true" aria-labelledby="detail-title">' +
+        '<div class="modal-head">' +
+          '<div><p class="eyebrow"><span class="dot"></span>题库详情 / QUESTION</p><h2 id="detail-title">第 ' + q.ch + ' 章 · ' + (TYPE_NAME[q.type] || "单选") + '</h2><p>' + esc(q.topic) + ' · ' + esc(q.src) + '</p></div>' +
+          '<button class="icon-btn modal-close" type="button" data-action="close-modal" aria-label="关闭详情" data-autofocus>' + icon("x") + '</button>' +
+        '</div>' +
+        '<p class="detail-q">' + esc(q.q) + '</p>' +
+        '<div class="detail-options">' + options + '</div>' +
+        '<div class="detail-answer" id="detail-answer" hidden>' +
+          '<h3>正确答案 · ' + esc(answerLabel) + '</h3>' +
+          '<p>' + esc(q.exp) + '</p>' +
+          '<p class="mono" style="color:var(--muted);font-size:12px">' + esc(q.src) + ' · ' + (st ? "答对 " + (st.correct || 0) + " 次 · 答错 " + (st.wrong || 0) + " 次" : "尚未作答") + '</p>' +
+        '</div>' +
+        '<div class="modal-actions" style="justify-content:space-between;margin-top:22px">' +
+          '<button class="icon-btn bookmark-btn ' + (bookmarked ? "is-active" : "") + '" type="button" data-action="toggle-bookmark" data-qid="' + esc(q.id) + '" aria-label="' + (bookmarked ? "取消收藏" : "收藏") + '" aria-pressed="' + (bookmarked ? "true" : "false") + '">' + icon("bookmark") + '</button>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">' +
+            '<button class="btn btn-soft btn-sm" type="button" data-action="detail-reveal">' + icon("check") + '<span>查看答案与解析</span></button>' +
+            '<button class="btn btn-primary btn-sm" type="button" data-action="practice-single" data-qid="' + esc(q.id) + '">' + icon("play") + '练这一题</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  /* ========================================================================
+     Mistake book
+     ======================================================================== */
+  function allMistakeEntries() {
+    return Object.keys(state.mistakes)
+      .filter((id) => BY_ID.has(id))
+      .map((id) => ({ id: id, raw: BY_ID.get(id), rec: state.mistakes[id] || {} }))
+      .sort((a, b) => (b.rec.ts || 0) - (a.rec.ts || 0));
+  }
+
+  function renderMistakes() {
+    const all = allMistakeEntries();
+    if (!all.length) {
+      app.innerHTML = '<div class="view page-view mistakes-view">' +
+        '<div class="page-head"><div><p class="eyebrow"><span class="dot"></span>错题 / MISTAKE BOOK</p><h1>错题不是档案，<br class="mobile-break">是<em>下一次得分</em>。</h1><p>答错的题会自动进来，重新答对后自动移出。把这里清空，比多刷十套题更有用。</p></div></div>' +
+        emptyState({
+          icon: "check",
+          title: "错题本还是空的",
+          copy: "去做一组题吧。答错的题会自动收进这里，并附上你的答案、正确答案和解析。",
+          buttons: '<div class="hero-actions" style="justify-content:center"><button class="btn btn-primary" type="button" data-action="start-daily">开始今日练习' + icon("arrow-right") + '</button><button class="btn btn-outline" type="button" data-action="start-random-exam">' + icon("shuffle") + '来一套模拟卷</button></div>'
+        }) +
+      '</div>';
+      return;
+    }
+    const totalCount = all.length;
+    const filter = ui.mistakeFilter;
+    const list = filter === "all" ? all : all.filter((e) => String(e.raw.ch) === String(filter));
+    const chips = CHAPTERS.map((c) => ({ c: c, count: all.filter((e) => e.raw.ch === c.id).length })).filter((x) => x.count > 0);
+    const cards = list.map((entry) => {
+      const q = entry.raw;
+      const rec = entry.rec;
+      const c = CH_MAP.get(q.ch);
+      const st = state.srs[q.id];
+      return '<article class="mistake-card">' +
+        '<div class="mistake-head">' +
+          '<span class="tag">第 ' + q.ch + ' 章 · ' + esc(c ? c.name : "") + '</span>' +
+          '<span class="tag ' + typeTagClass(q.type) + '">' + (TYPE_NAME[q.type] || "单选") + '</span>' +
+          '<span class="tag red">错 ' + (rec.count || 1) + ' 次</span>' +
+          (st && (st.level || 0) >= 3 ? '<span class="tag green">已重新掌握</span>' : '<span class="tag">' + esc(q.topic) + '</span>') +
+          '<span class="mistake-date">' + shortDate(rec.ts || Date.now()) + '</span>' +
+        '</div>' +
+        '<p class="mistake-q">' + esc(q.q) + '</p>' +
+        '<div class="mistake-compare">' +
+          '<div class="answer-box is-wrong"><span class="mono-label">你的答案</span><strong>' + esc(rawAnswerText(q, rec.wrong || [])) + '</strong></div>' +
+          '<div class="answer-box is-correct"><span class="mono-label">正确答案</span><strong>' + esc(rawAnswerText(q, q.a)) + '</strong></div>' +
+        '</div>' +
+        '<p class="mistake-exp">' + esc(q.exp) + '</p>' +
+        '<div class="mistake-foot">' +
+          '<span class="mistake-src">' + esc(q.src) + '</span>' +
+          '<div class="mistake-actions">' +
+            '<button class="btn btn-soft btn-sm" type="button" data-action="practice-single" data-qid="' + esc(q.id) + '" data-return="#/mistakes">' + icon("rotate") + '重做</button>' +
+            '<button class="text-link" type="button" data-action="remove-mistake" data-qid="' + esc(q.id) + '">' + icon("x") + '移出</button>' +
+          '</div>' +
+        '</div>' +
+      '</article>';
+    }).join("");
+    app.innerHTML = '<div class="view page-view mistakes-view">' +
+      '<div class="page-head">' +
+        '<div><p class="eyebrow"><span class="dot"></span>错题 / MISTAKE BOOK</p><h1>错题不是档案，<br class="mobile-break">是<em>下一次得分</em>。</h1><p>答错的题会自动进来，重新答对后自动移出。每重做一道，都是把丢掉的分数捡回来。</p></div>' +
+        '<div class="page-head-aside"><button class="btn btn-primary btn-sm" type="button" data-action="start-mistakes">' + icon("rotate") + '重练全部' + (totalCount > 20 ? "（前 20 题）" : "") + '</button></div>' +
+      '</div>' +
+      '<div class="mistake-tools">' +
+        '<div class="mistake-tools-left">' +
+          '<label class="filter-field"><span>按章节筛选</span><select id="mistake-filter" aria-label="按章节筛选错题">' +
+            '<option value="all"' + (filter === "all" ? " selected" : "") + '>全部章节 · ' + totalCount + ' 题</option>' +
+            chips.map((x) => '<option value="' + x.c.id + '"' + (String(filter) === String(x.c.id) ? " selected" : "") + '>第 ' + x.c.id + ' 章 · ' + esc(x.c.short) + ' · ' + x.count + ' 题</option>').join("") +
+          '</select></label>' +
+          '<span class="mono-label">' + (filter === "all" ? "ALL MISTAKES" : "FILTERED") + ' · ' + list.length + ' ITEMS</span>' +
+        '</div>' +
+      '</div>' +
+      (list.length ? '<div class="mistake-list">' + cards + '</div>' : emptyState({
+        icon: "check",
+        title: "这一章没有错题",
+        copy: "切换到其他章节，或者把错题全部重练一遍。",
+        buttons: '<button class="btn btn-outline" type="button" data-action="mistake-filter-all">查看全部错题</button>'
+      })) +
+    '</div>';
+    const sel = document.getElementById("mistake-filter");
+    if (sel) {
+      sel.addEventListener("change", () => {
+        ui.mistakeFilter = sel.value;
+        renderMistakes();
+      });
+    }
+  }
+
+  /* ========================================================================
+     Analytics
+     ======================================================================== */
+  function renderStats() {
+    if (!state.attempts.length) {
+      app.innerHTML = '<div class="view page-view stats-view">' +
+        '<div class="page-head"><div><p class="eyebrow"><span class="dot"></span>学情 / LEARNING ANALYTICS</p><h1>你的学习，<br class="mobile-break">正在<em>形成曲线</em>。</h1><p>完成一组练习后，这里会出现正确率、章节掌握度、题型表现和需要补强的专题。</p></div></div>' +
+        emptyState({
+          icon: "chart",
+          title: "还没有足够的数据",
+          copy: "先做一组 15 道混合题。答完以后，这张页面会自动变成你的学习仪表盘。",
+          buttons: '<div class="hero-actions" style="justify-content:center"><button class="btn btn-primary" type="button" data-action="start-daily">开始今日练习' + icon("arrow-right") + '</button><button class="btn btn-outline" type="button" data-action="start-random-exam">' + icon("shuffle") + '随机模拟卷</button></div>'
+        }) +
+      '</div>';
+      return;
+    }
+    const o = overallStats();
+    const accPct = o.accuracy == null ? 0 : Math.round(o.accuracy * 100);
+    const streak = streakDays();
+    const todayCount = (state.daily[dateKey()] || {}).total || 0;
+    const mistakeCount = Object.keys(state.mistakes).filter((id) => BY_ID.has(id)).length;
+    const byChapter = chapterAttemptStats();
+    const typeStats = ["single", "multi", "judge"].map((type) => {
+      let total = 0;
+      let correct = 0;
+      state.attempts.forEach((a) => {
+        const q = BY_ID.get(a.qid);
+        if (!q || q.type !== type) return;
+        total += 1;
+        if (a.ok) correct += 1;
+      });
+      return { type: type, name: TYPE_NAME[type], total: total, correct: correct, pct: total ? correct / total : 0 };
+    });
+    const topics = topicStats().slice(0, 5);
+    const days14 = lastNDays(14);
+    const total14 = days14.reduce((sum, d) => sum + d.count, 0);
+    const chapterRows = CHAPTERS.map((c) => {
+      const st = chapterStats(c.id);
+      const agg = byChapter[c.id] || { total: 0, correct: 0 };
+      const p = st.total ? st.mastered / st.total : 0;
+      const accText = agg.total ? Math.round((agg.correct / agg.total) * 100) + "%" : "—";
+      return '<div class="result-chapter">' +
+        '<div class="result-chapter-top"><strong>第 ' + c.id + ' 章 · ' + esc(c.name) + '</strong><span>掌握 ' + st.mastered + ' / ' + st.total + ' · 正确率 ' + accText + '</span></div>' +
+        '<div class="bar-track"><i class="bar-fill ' + (p >= 0.8 ? "lime" : "") + '" style="--p:' + p.toFixed(3) + '"></i></div>' +
+      '</div>';
+    }).join("");
+    const typeRows = typeStats.map((t) => '<div class="type-row">' +
+      '<strong>' + t.name + '</strong>' +
+      '<span class="bar-track"><i class="bar-fill" style="--p:' + t.pct.toFixed(3) + '"></i></span>' +
+      '<span class="mono">' + (t.total ? Math.round(t.pct * 100) + "%" : "—") + '</span>' +
+    '</div>').join("");
+    const topicRows = topics.length
+      ? '<ul class="topic-list">' + topics.map((t, i) => '<li class="topic-row">' +
+          '<span class="topic-rank">' + pad2(i + 1) + '</span>' +
+          '<span class="topic-name">' + esc(t.topic) + '</span>' +
+          '<span class="topic-acc">' + Math.round((t.correct / t.total) * 100) + '% · ' + t.correct + '/' + t.total + '</span>' +
+        '</li>').join("") + '</ul>'
+      : '<div class="today-empty"><span class="today-empty-mark">' + icon("target") + '</span><p>还需要更多作答记录，才能识别薄弱专题。</p></div>';
+    const sessions = state.sessions.slice(0, 7);
+    const sessionRows = sessions.length
+      ? '<ul class="session-list">' + sessions.map((ss) => '<li class="session-row">' +
+          '<div class="session-title"><strong>' + esc(ss.title) + '</strong><span>' + shortDate(ss.at) + ' · ' + chartTime(ss.elapsedSec) + ' · ' + ss.correct + '/' + ss.total + ' 题</span></div>' +
+          '<span class="session-score ' + (ss.score >= 80 ? "good" : ss.score >= 60 ? "mid" : "low") + '">' + ss.score + '%</span>' +
+          '<button class="text-link" type="button" data-action="start-daily" aria-label="用今日练习继续">继续</button>' +
+        '</li>').join("") + '</ul>'
+      : '<div class="today-empty"><span class="today-empty-mark">' + icon("clock") + '</span><p>还没有完成过一组练习。</p></div>';
+    app.innerHTML = '<div class="view page-view stats-view">' +
+      '<div class="page-head">' +
+        '<div><p class="eyebrow"><span class="dot"></span>学情 / LEARNING ANALYTICS</p><h1>你的学习，<br class="mobile-break">正在<em>形成曲线</em>。</h1><p>基于本机作答记录生成。看清哪一章、哪一种题型、哪一个专题最该补，比盲目刷题更重要。</p></div>' +
+        '<div class="page-head-aside"><button class="btn btn-outline btn-sm" type="button" data-action="open-settings">' + icon("sliders") + '数据与设置</button></div>' +
+      '</div>' +
+      '<div class="stats-overview">' +
+        '<div class="stats-hero">' +
+          '<div>' +
+            '<p class="eyebrow"><span class="dot"></span>OVERALL</p>' +
+            '<h2>把时间，<br>花在会得分的地方。</h2>' +
+            '<p>已经作答 ' + o.attempts + ' 次，覆盖 ' + o.seen + ' 道题。掌握的标准是连续答对 3 次。</p>' +
+            '<div class="stats-mini-row">' +
+              '<div><strong>' + o.mastered + '</strong><span>已掌握题数</span></div>' +
+              '<div><strong>' + o.attempts + '</strong><span>累计作答</span></div>' +
+              '<div><strong>' + o.seen + '</strong><span>已开始题目</span></div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="result-ring" style="--ring:' + accPct + '">' + ringSvg(accPct) + '<div class="result-ring-text"><strong>' + accPct + '<small>%</small></strong><span>ACCURACY</span></div></div>' +
+        '</div>' +
+        '<div class="stats-cards">' +
+          '<article class="stat-card"><div class="stat-top"><span class="mono-label">MASTERED</span><span class="stat-icon">' + icon("target") + '</span></div><div><p class="stat-value">' + o.mastered + '<small>/ ' + RAW.length + '</small></p><p class="stat-note">连续答对 3 次即掌握</p></div></article>' +
+          '<article class="stat-card"><div class="stat-top"><span class="mono-label">STREAK</span><span class="stat-icon">' + icon("flame") + '</span></div><div><p class="stat-value">' + streak + '<small>天</small></p><p class="stat-note">今天已完成 ' + todayCount + ' 题</p></div></article>' +
+          '<article class="stat-card"><div class="stat-top"><span class="mono-label">TODAY</span><span class="stat-icon">' + icon("check") + '</span></div><div><p class="stat-value">' + todayCount + '<small>题</small></p><p class="stat-note">每日目标 ' + (state.settings.dailyGoal || 20) + ' 题</p></div></article>' +
+          '<article class="stat-card"><div class="stat-top"><span class="mono-label">MISTAKES</span><span class="stat-icon">' + icon("alert") + '</span></div><div><p class="stat-value">' + mistakeCount + '<small>题</small></p><p class="stat-note">重做答对后自动移出</p></div></article>' +
+        '</div>' +
+      '</div>' +
+      '<div class="stats-grid">' +
+        '<div class="panel-card stats-col-7">' +
+          '<div class="panel-head"><div><p class="eyebrow">BY CHAPTER</p><h3>章节掌握度</h3><p>按“连续答对 3 次”统计掌握；右侧是历史正确率。</p></div></div>' +
+          '<div class="result-chapter-list">' + chapterRows + '</div>' +
+        '</div>' +
+        '<div class="panel-card stats-col-5">' +
+          '<div class="panel-head"><div><p class="eyebrow">BY TYPE</p><h3>题型正确率</h3><p>多选与判断是拉开差距的地方。</p></div></div>' +
+          '<div class="type-list">' + typeRows + '</div>' +
+          '<div class="type-note">' + icon("info") + '<span>多选题少选或多选均计错；判断题答错同样会进入错题本与间隔复习队列。</span></div>' +
+        '</div>' +
+        '<div class="panel-card stats-col-5">' +
+          '<div class="panel-head"><div><p class="eyebrow">FOCUS NEXT</p><h3>最该补的专题</h3><p>至少作答 2 次的专题优先，同组内按正确率排序。</p></div></div>' +
+          topicRows +
+        '</div>' +
+        '<div class="panel-card stats-col-7">' +
+          '<div class="panel-head"><div><p class="eyebrow">RECENT RUNS</p><h3>最近练习</h3><p>每一组练习的分数、题量和用时。</p></div><button class="text-link" type="button" data-action="start-random-exam">来一套新的 ' + icon("arrow-right") + '</button></div>' +
+          sessionRows +
+        '</div>' +
+        '<div class="panel-card stats-col-12 activity-wide">' +
+          '<div class="panel-head"><div><p class="eyebrow">14-DAY PULSE</p><h3>近 14 天学习轨迹</h3></div><span class="tag">' + total14 + ' 题</span></div>' +
+          weekChartHtml(days14) +
+          '<p class="chart-hint-mobile">左右滑动查看完整 14 天</p>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  /* ========================================================================
+     Toast & modal infrastructure
+     ======================================================================== */
+  let refreshOnModalClose = false;
+
+  function toast(message, tone) {
+    const el = document.createElement("div");
+    el.className = "toast" + (tone === "error" ? " is-error" : "");
+    el.innerHTML = icon(tone === "error" ? "alert" : "check") + "<span>" + esc(message) + "</span>";
+    toastRegion.appendChild(el);
+    while (toastRegion.children.length > 3) toastRegion.firstElementChild.remove();
+    requestAnimationFrame(() => el.classList.add("is-visible"));
+    setTimeout(() => {
+      el.classList.remove("is-visible");
+      setTimeout(() => el.remove(), 230);
+    }, 2600);
+  }
+
+  function setBackgroundInert(value) {
+    mainEl.inert = value;
+    siteHeader.inert = value;
+    siteFooter.inert = value;
+  }
+
+  function openModal(html, opts) {
+    opts = opts || {};
+    if (!modalOpen) lastFocused = document.activeElement;
+    if (!opts.keepPending) pendingConfirm = null;
+    modalRoot.innerHTML = html;
+    modalRoot.classList.add("is-open");
+    modalRoot.setAttribute("aria-hidden", "false");
+    body.classList.add("modal-open");
+    setBackgroundInert(true);
+    modalOpen = true;
+    requestAnimationFrame(() => {
+      const target = modalRoot.querySelector("[data-autofocus]") || modalRoot.querySelector('button, [href], input, select, textarea');
+      if (target) target.focus({ preventScroll: true });
+    });
+  }
+
+  function closeModal() {
+    if (!modalOpen) return;
+    modalRoot.classList.remove("is-open");
+    modalRoot.setAttribute("aria-hidden", "true");
+    body.classList.remove("modal-open");
+    setBackgroundInert(false);
+    modalOpen = false;
+    pendingConfirm = null;
+    const restore = lastFocused;
+    lastFocused = null;
+    setTimeout(() => {
+      if (!modalOpen) modalRoot.innerHTML = "";
+    }, 230);
+    if (restore && document.contains(restore)) {
+      setTimeout(() => restore.focus({ preventScroll: true }), 0);
+    }
+    if (refreshOnModalClose) {
+      refreshOnModalClose = false;
+      renderRoute({ keepScroll: true, focus: false, quiet: true });
+    }
+  }
+
+  function trapFocus(e, container) {
+    const focusable = Array.from(container.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+      .filter((el) => el.offsetParent !== null || el === document.activeElement);
+    if (!focusable.length) {
+      e.preventDefault();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
+  function askConfirm(opts) {
+    const danger = !!opts.danger;
+    pendingConfirm = opts.onConfirm || null;
+    openModal(
+      '<div class="modal-panel modal-small" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">' +
+        '<div class="modal-head">' +
+          '<div><p class="eyebrow"><span class="dot"></span>' + esc(opts.eyebrow || "PLEASE CONFIRM") + '</p><h2 id="confirm-title">' + esc(opts.title) + '</h2></div>' +
+          '<button class="icon-btn modal-close" type="button" data-action="close-modal" aria-label="取消并关闭">' + icon("x") + '</button>' +
+        '</div>' +
+        '<p class="confirm-copy">' + opts.copy + '</p>' +
+        '<div class="confirm-actions">' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-action="close-modal">' + esc(opts.cancelLabel || "取消") + '</button>' +
+          '<button class="btn ' + (danger ? "btn-danger" : "btn-primary") + ' btn-sm" type="button" data-action="confirm-pending" data-autofocus>' + esc(opts.confirmLabel || "确认") + '</button>' +
+        '</div>' +
+      '</div>',
+      { keepPending: true }
+    );
+  }
+
+  function runPendingConfirm() {
+    const fn = pendingConfirm;
+    pendingConfirm = null;
+    closeModal();
+    if (typeof fn === "function") fn();
+  }
+
+  function openExamConfirm() {
+    const s = liveCurrent();
+    if (!s || s.immediate) return;
+    const answered = s.questions.filter((q) => (s.selections[q.id] || []).length).length;
+    const left = s.questions.length - answered;
+    askConfirm({
+      eyebrow: "SUBMIT EXAM",
+      title: "现在交卷？",
+      copy: "已作答 <strong>" + answered + " / " + s.questions.length + "</strong> 题" + (left ? "，还有 <strong>" + left + "</strong> 题未作答，将按错误计入总分。" : "，没有漏题。") + "交卷后会立即判分并展示逐题解析。",
+      confirmLabel: "确认交卷",
+      onConfirm: () => finishSession(false)
+    });
+  }
+
+  function exitPractice() {
+    const s = liveCurrent();
+    if (!s) {
+      go("#/home");
+      return;
+    }
+    if (s.mode === "single") {
+      askConfirm({
+        title: "放弃这道单题练习？",
+        copy: "这道题还没有提交，退出后不会计入学习记录。",
+        confirmLabel: "退出",
+        onConfirm: () => {
+          state.current = null;
+          saveState();
+          go(s.returnTo || "#/bank");
+        }
+      });
+      return;
+    }
+    askConfirm({
+      title: "先退出这场练习？",
+      copy: "作答进度和计时会自动保存在本机。回到首页后，可以随时点击“继续练习”接着做。",
+      confirmLabel: "退出并保留",
+      onConfirm: () => {
+        pauseCurrent();
+        saveState();
+        go("#/home");
+      }
+    });
+  }
+
+  function retryWrongOfCurrent() {
+    const s = state.current;
+    if (!s || !s.finished || !s.result) return;
+    const ids = s.questions.filter((q) => {
+      const ans = s.answers[q.id];
+      return !(ans && ans.length) || !sameSet(normalizeSelection(ans, q), q.answer);
+    }).map((q) => q.id);
+    if (!ids.length) {
+      toast("这一套没有错题。");
+      return;
+    }
+    requestSession({
+      ids: ids,
+      mode: "mistakes",
+      title: "本套错题重做",
+      exam: false
+    });
+  }
+
+  /* ========================================================================
+     Setup & settings modals
+     ======================================================================== */
+  function openSetup() {
+    closeMenu();
+    pendingConfirm = null;
+    const allChecked = CHAPTERS.map((c) => c.id);
+    openModal(
+      '<div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="setup-title">' +
+        '<div class="modal-head">' +
+          '<div><p class="eyebrow"><span class="dot"></span>BUILD YOUR OWN SET</p><h2 id="setup-title">组一套，只属于你的题。</h2><p>选择章节、题量和模式。练习模式即时显示解析，考试模式交卷后统一判分。</p></div>' +
+          '<button class="icon-btn modal-close" type="button" data-action="close-modal" aria-label="关闭组卷">' + icon("x") + '</button>' +
+        '</div>' +
+        '<form class="setup-form" id="setup-form">' +
+          '<fieldset class="fieldset">' +
+            '<legend>01 / 选择章节</legend>' +
+            '<p class="fieldset-hint">可以只练一章，也可以八章混合。混合模式会尽量均衡抽题。</p>' +
+            '<div class="choice-grid">' +
+              CHAPTERS.map((c) => '<label class="choice-chip"><input type="checkbox" name="chs" value="' + c.id + '"' + (allChecked.includes(c.id) ? " checked" : "") + (c.id === 1 ? " data-autofocus" : "") + '><span><b>' + pad2(c.id) + '</b>' + esc(c.short) + '</span></label>').join("") +
+            '</div>' +
+          '</fieldset>' +
+          '<div class="field-row">' +
+            '<fieldset class="fieldset">' +
+              '<legend>02 / 题量</legend>' +
+              '<div class="choice-grid">' +
+                [10, 15, 20, 30].map((n) => '<label class="choice-chip"><input type="radio" name="count" value="' + n + '"' + (n === 15 ? " checked" : "") + '><span>' + n + ' 题</span></label>').join("") +
+              '</div>' +
+              '<p class="fieldset-hint" style="margin-top:10px">章节题量不足时，将按实际可用题目数生成。</p>' +
+            '</fieldset>' +
+            '<fieldset class="fieldset">' +
+              '<legend>03 / 模式</legend>' +
+              '<div class="segmented">' +
+                '<label class="seg-option"><input type="radio" name="mode" value="practice" checked><span><strong>练习模式</strong><small>每题提交后立刻看解析</small></span></label>' +
+                '<label class="seg-option"><input type="radio" name="mode" value="exam"><span><strong>考试模式</strong><small>限时 1.2 分钟/题，交卷后判分</small></span></label>' +
+              '</div>' +
+            '</fieldset>' +
+          '</div>' +
+          '<div class="modal-actions">' +
+            '<button class="btn btn-ghost btn-sm" type="button" data-action="close-modal">先不组了</button>' +
+            '<button class="btn btn-primary" type="submit">' + icon("play") + '生成并开始</button>' +
+          '</div>' +
+        '</form>' +
+      '</div>'
+    );
+  }
+
+  function openSettings() {
+    closeMenu();
+    pendingConfirm = null;
+    const theme = state.theme;
+    const goal = state.settings.dailyGoal || 20;
+    openModal(
+      '<div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title">' +
+        '<div class="modal-head">' +
+        '<div><p class="eyebrow"><span class="dot"></span>PREFERENCES & DATA</p><h2 id="settings-title">设置与数据</h2><p>学习进度默认只保存在当前浏览器，不会上传。你可以导出备份，或导入到另一台设备。</p></div>' +
+          '<button class="icon-btn modal-close" type="button" data-action="close-modal" aria-label="关闭设置" data-autofocus>' + icon("x") + '</button>' +
+        '</div>' +
+        '<div class="settings-list">' +
+          '<div class="settings-row"><div class="settings-row-info"><strong>界面外观</strong><span>浅色适合白天与打印，深色适合夜间长时间刷题。</span></div>' +
+            '<div class="settings-options">' +
+              '<label class="pill-choice"><input type="radio" name="theme-choice" value="light"' + (theme === "light" ? " checked" : "") + '><span>' + icon("sun") + '浅色</span></label>' +
+              '<label class="pill-choice"><input type="radio" name="theme-choice" value="dark"' + (theme === "dark" ? " checked" : "") + '><span>' + icon("moon") + '深色</span></label>' +
+            '</div>' +
+          '</div>' +
+          '<div class="settings-row"><div class="settings-row-info"><strong>每日目标</strong><span>显示在首页“今日进度”的圆环中，不影响实际练习内容。</span></div>' +
+            '<div class="settings-options">' +
+              [10, 15, 20, 30].map((n) => '<label class="pill-choice"><input type="radio" name="goal-choice" value="' + n + '"' + (Number(goal) === n ? " checked" : "") + '><span>' + n + ' 题</span></label>').join("") +
+            '</div>' +
+          '</div>' +
+          '<div class="settings-row"><div class="settings-row-info"><strong>学习数据</strong><span>已记录 ' + state.attempts.length + ' 次作答、' + state.sessions.length + ' 组练习。导出文件不包含任何账号信息。</span></div>' +
+            '<div class="settings-data-actions">' +
+              '<button class="btn btn-soft btn-sm" type="button" data-action="export-data">' + icon("download") + '导出进度</button>' +
+              '<button class="btn btn-soft btn-sm" type="button" data-action="import-data">' + icon("upload") + '导入进度</button>' +
+              '<input id="import-file" type="file" accept="application/json,.json" hidden>' +
+            '</div>' +
+          '</div>' +
+          '<div class="settings-row"><div class="settings-row-info"><strong>答题快捷键</strong><span>只用键盘也能连续刷题；在输入框中输入时不会触发。</span></div>' +
+            '<div class="shortcut-grid">' +
+              '<div><kbd>A</kbd><kbd>B</kbd><kbd>C</kbd><kbd>D</kbd> 选择选项</div>' +
+              '<div><kbd>1</kbd>–<kbd>4</kbd> 选择选项</div>' +
+              '<div><kbd>Enter</kbd> 提交 / 下一题</div>' +
+              '<div><kbd>←</kbd><kbd>→</kbd> 上一题 / 下一题</div>' +
+              '<div><kbd>B</kbd> 收藏当前题</div>' +
+              '<div><kbd>/</kbd> 在题库中聚焦搜索</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="settings-row"><div class="settings-row-info"><strong>清空所有学习记录</strong><span>将删除作答历史、错题本、收藏、练习进度和设置。此操作不可恢复。</span></div>' +
+            '<button class="danger-link" type="button" data-action="reset-data">清空全部数据</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function applySettingsChange(target) {
+    if (!target || !target.name) return;
+    if (target.name === "theme-choice") {
+      state.theme = target.value === "dark" ? "dark" : "light";
+      applyTheme();
+      saveState();
+      refreshOnModalClose = true;
+    } else if (target.name === "goal-choice") {
+      state.settings.dailyGoal = Number(target.value) || 20;
+      saveState();
+      refreshOnModalClose = true;
+    }
+  }
+
+  function exportData() {
+    try {
+      const snapshot = JSON.parse(JSON.stringify(state));
+      if (snapshot.current && !snapshot.current.finished) snapshot.current.activeSince = null;
+      const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "kernel-os-progress-" + dateKey() + ".json";
+      body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast("学习数据已导出。");
+    } catch (err) {
+      toast("导出失败：浏览器没有允许下载文件。", "error");
+    }
+  }
+
+  function importParsedState(parsed) {
+    if (!parsed || typeof parsed !== "object") throw new Error("invalid");
+    if (!parsed.srs && !parsed.attempts && !parsed.sessions) throw new Error("invalid");
+    const base = defaultState();
+    const merged = Object.assign(base, parsed);
+    merged.settings = Object.assign({ dailyGoal: 20 }, parsed.settings || {});
+    merged.srs = parsed.srs && typeof parsed.srs === "object" ? parsed.srs : {};
+    merged.attempts = Array.isArray(parsed.attempts) ? parsed.attempts : [];
+    merged.sessions = Array.isArray(parsed.sessions) ? parsed.sessions : [];
+    merged.daily = parsed.daily && typeof parsed.daily === "object" ? parsed.daily : {};
+    merged.bookmarks = Array.isArray(parsed.bookmarks) ? parsed.bookmarks.filter((id) => BY_ID.has(id)) : [];
+    merged.mistakes = parsed.mistakes && typeof parsed.mistakes === "object" ? parsed.mistakes : {};
+    merged.theme = parsed.theme === "dark" ? "dark" : "light";
+    if (![10, 15, 20, 30].includes(Number(merged.settings.dailyGoal))) merged.settings.dailyGoal = 20;
+    if (merged.current && Array.isArray(merged.current.questions)) {
+      merged.current.activeSince = null;
+      merged.current.elapsedBase = Number(merged.current.elapsedBase) || 0;
+      if (merged.current.finished) merged.current = null;
+    } else {
+      merged.current = null;
+    }
+    state = merged;
+    applyTheme();
+    saveState();
+  }
+
+  function handleImportFile(input) {
+    if (!input.files || !input.files[0]) return;
+    const file = input.files[0];
+    if (file.size > 5 * 1024 * 1024) {
+      toast("文件太大，不像是本系统的进度备份。", "error");
+      input.value = "";
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        importParsedState(JSON.parse(String(reader.result)));
+        closeModal();
+        toast("学习进度已导入。");
+        go("#/home");
+      } catch (err) {
+        toast("导入失败：不是有效的进度备份文件。", "error");
+      }
+      input.value = "";
+    };
+    reader.onerror = () => {
+      toast("读取文件失败，请重试。", "error");
+      input.value = "";
+    };
+    reader.readAsText(file);
+  }
+
+  function resetAllData() {
+    askConfirm({
+      eyebrow: "DANGER ZONE",
+      title: "清空全部学习记录？",
+      copy: "作答历史、错题本、收藏、章节掌握度、进行中的练习和设置都会被删除，且无法恢复。",
+      confirmLabel: "确认清空",
+      danger: true,
+      onConfirm: () => {
+        try { localStorage.removeItem(STORAGE_KEY); } catch (err) {}
+        const keepTheme = state.theme;
+        state = defaultState();
+        state.theme = keepTheme;
+        state.current = null;
+        applyTheme();
+        saveState();
+        ui.bank = { search: "", ch: "all", type: "all", status: "all", page: 1 };
+        ui.mistakeFilter = "all";
+        toast("所有学习记录已清空。");
+        go("#/home");
+      }
+    });
+  }
+
+  /* ========================================================================
+     Header, routing & timer
+     ======================================================================== */
+  const TITLES = {
+    home: "内核 KERNEL/OS · 操作系统刷题系统",
+    practice: "练习 · 内核 KERNEL/OS",
+    result: "练习结果 · 内核 KERNEL/OS",
+    bank: "题库 · 内核 KERNEL/OS",
+    mistakes: "错题本 · 内核 KERNEL/OS",
+    stats: "学情 · 内核 KERNEL/OS"
+  };
+  const ROUTES = ["home", "practice", "result", "bank", "mistakes", "stats"];
+
+  function parseRoute() {
+    const raw = (location.hash || "#/home").replace(/^#\/?/, "").split(/[?/]/)[0] || "home";
+    return ROUTES.includes(raw) ? raw : "home";
+  }
+
+  function updateHeader() {
+    const active = route === "result" ? "practice" : route;
+    document.querySelectorAll(".nav-link").forEach((link) => {
+      const on = link.dataset.nav === active;
+      link.classList.toggle("is-active", on);
+      if (on) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
+    document.querySelectorAll("[data-mobile-nav]").forEach((link) => {
+      link.classList.toggle("is-active", link.dataset.mobileNav === active);
+    });
+    const count = Object.keys(state.mistakes).filter((id) => BY_ID.has(id)).length;
+    const badge = document.getElementById("nav-mistake-count");
+    if (badge) {
+      badge.textContent = count > 99 ? "99+" : String(count);
+      badge.hidden = count === 0;
+    }
+    const label = document.getElementById("header-start-label");
+    if (label) label.textContent = liveCurrent() ? "继续练习" : "开始刷题";
+    body.classList.remove("route-home", "route-practice", "route-result", "route-bank", "route-mistakes", "route-stats");
+    body.classList.add("route-" + route);
+    document.title = TITLES[route] || TITLES.home;
+  }
+
+  function go(hash) {
+    if (location.hash === hash) renderRoute({ focus: true });
+    else location.hash = hash;
+  }
+
+  function renderRoute(opts) {
+    opts = opts || {};
+    const next = parseRoute();
+    if (route === "practice" && next !== "practice" && liveCurrent()) {
+      pauseCurrent();
+      saveState();
+    }
+    route = next;
+    if (route === "practice" && state.current && state.current.finished) {
+      try { history.replaceState(null, "", "#/result"); } catch (err) { location.hash = "#/result"; }
+      route = "result";
+    }
+    if (route === "practice" && liveCurrent()) resumeCurrent();
+    updateHeader();
+    if (route === "home") {
+      app.innerHTML = renderHome();
+    } else if (route === "practice") {
+      renderPractice({ focus: false });
+    } else if (route === "result") {
+      renderResult();
+    } else if (route === "bank") {
+      renderBank();
+    } else if (route === "mistakes") {
+      renderMistakes();
+    } else if (route === "stats") {
+      renderStats();
+    }
+    if (route === "home" || route === "result" || route === "stats") animateRings(app);
+    if (!opts.keepScroll && !opts.quiet) window.scrollTo(0, 0);
+    if (opts.focus) {
+      requestAnimationFrame(() => {
+        if (route === "practice" && liveCurrent()) {
+          const heading = app.querySelector("#question-title");
+          if (heading) heading.focus({ preventScroll: true });
+        } else {
+          mainEl.focus({ preventScroll: true });
+        }
+      });
+    }
+    tickTimer();
+  }
+
+  function tickTimer() {
+    if (route !== "practice" || !liveCurrent()) return;
+    const s = state.current;
+    const pill = document.getElementById("timer-pill");
+    const text = document.getElementById("timer-text");
+    if (!pill || !text) return;
+    const remain = s.timedSec ? Math.max(0, s.timedSec - elapsedOf(s)) : elapsedOf(s);
+    text.textContent = formatTime(remain);
+    pill.classList.toggle("is-warning", !!s.timedSec && remain <= 300 && remain > 60);
+    pill.classList.toggle("is-danger", !!s.timedSec && remain <= 60);
+    if (s.timedSec && remain <= 0 && !autoFinishing) {
+      autoFinishing = true;
+      if (modalOpen) closeModal();
+      finishSession(true);
+      toast("时间到，已自动交卷。", "error");
+    }
+  }
+
+  function startTimer() {
+    if (timerId) clearInterval(timerId);
+    timerId = setInterval(tickTimer, 500);
+  }
+
+  /* ========================================================================
+     Action handlers
+     ======================================================================== */
+  function updateBookmarkButtons() {
+    document.querySelectorAll('[data-action="toggle-bookmark"]').forEach((btn) => {
+      const on = state.bookmarks.includes(btn.dataset.qid);
+      btn.classList.toggle("is-active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.setAttribute("aria-label", on ? "取消收藏这道题" : "收藏这道题");
+    });
+  }
+
+  function toggleBookmark(qid) {
+    if (!BY_ID.has(qid)) return;
+    const idx = state.bookmarks.indexOf(qid);
+    let added = false;
+    if (idx >= 0) state.bookmarks.splice(idx, 1);
+    else {
+      state.bookmarks.push(qid);
+      added = true;
+    }
+    saveState();
+    updateHeader();
+    updateBookmarkButtons();
+    if (route === "bank") updateBankList();
+    toast(added ? "已收藏，可在题库按“已收藏”筛选。" : "已取消收藏。");
+  }
+
+  function toggleDetailAnswer() {
+    const panel = document.getElementById("detail-answer");
+    const btn = document.querySelector('[data-action="detail-reveal"]');
+    if (!panel) return;
+    const willShow = panel.hasAttribute("hidden");
+    if (willShow) panel.removeAttribute("hidden");
+    else panel.setAttribute("hidden", "");
+    if (btn) {
+      const span = btn.querySelector("span");
+      if (span) span.textContent = willShow ? "收起答案与解析" : "查看答案与解析";
+      btn.setAttribute("aria-expanded", willShow ? "true" : "false");
+    }
+  }
+
+  function demoAnswer(btn) {
+    const deck = document.getElementById("demo-deck");
+    if (!deck || deck.classList.contains("is-solved")) return;
+    const index = Number(btn.dataset.demoAnswer);
+    const correct = index === 1;
+    const options = Array.from(deck.querySelectorAll(".deck-opt"));
+    options.forEach((opt) => {
+      opt.classList.remove("is-correct", "is-wrong");
+      const n = Number(opt.dataset.demoOpt);
+      if (n === index) opt.classList.add(correct ? "is-correct" : "is-wrong");
+      if (correct && n === 1) opt.classList.add("is-correct");
+    });
+    const foot = document.getElementById("demo-foot");
+    if (correct) deck.classList.add("is-solved");
+    if (foot) {
+      foot.classList.toggle("is-ok", correct);
+      foot.classList.toggle("is-no", !correct);
+      foot.innerHTML = '<span class="deck-foot-icon">' + icon(correct ? "check" : "x") + '</span><span>' +
+        (correct ? "答对了。时间片用完 → 就绪态，等待下一次调度。" : "再想想：时间片用完只是让出处理机，并没有等待某个事件。") +
+        "</span>";
+    }
+  }
+
+  function submitSetup(form) {
+    const fd = new FormData(form);
+    const chapters = fd.getAll("chs").map(Number).filter((n) => CH_MAP.has(n));
+    if (!chapters.length) {
+      toast("至少选择一章，才能组卷。");
+      return;
+    }
+    let count = Number(fd.get("count")) || 15;
+    const exam = fd.get("mode") === "exam";
+    const poolCount = RAW.filter((q) => chapters.includes(q.ch)).length;
+    count = Math.min(count, poolCount);
+    const ids = customSessionIds(chapters, count);
+    if (!ids.length) {
+      toast("这些章节没有可用题目。", "error");
+      return;
+    }
+    const all = chapters.length === CHAPTERS.length;
+    const title = all ? (exam ? "全真模拟卷" : "八章混合练习") : (exam ? "章节自测卷 · " + chapters.length + " 章" : "章节练习 · " + chapters.length + " 章");
+    closeModal();
+    requestSession({
+      ids: ids,
+      mode: "custom",
+      title: title,
+      exam: exam,
+      timedSec: exam ? Math.max(300, ids.length * 72) : 0
+    });
+  }
+
+  function handleAction(action, el) {
+    switch (action) {
+      case "start-daily":
+        closeMenu();
+        startDaily();
+        break;
+      case "start-random-exam":
+        closeMenu();
+        startRandomExam();
+        break;
+      case "open-setup":
+        openSetup();
+        break;
+      case "start-chapter":
+        closeMenu();
+        startChapter(el.dataset.ch);
+        break;
+      case "start-mistakes":
+        closeMenu();
+        startMistakes();
+        break;
+      case "resume-session":
+        closeMenu();
+        if (liveCurrent()) go("#/practice");
+        break;
+      case "header-start":
+        if (liveCurrent()) go("#/practice");
+        else openSetup();
+        break;
+      case "submit-answer":
+        submitCurrent();
+        break;
+      case "next-question":
+        nextQuestion();
+        break;
+      case "prev-question":
+        prevQuestion();
+        break;
+      case "goto-question":
+        gotoQuestion(Number(el.dataset.index));
+        break;
+      case "toggle-bookmark":
+        toggleBookmark(el.dataset.qid);
+        break;
+      case "exit-practice":
+        exitPractice();
+        break;
+      case "open-exam-confirm":
+        openExamConfirm();
+        break;
+      case "close-modal":
+        closeModal();
+        break;
+      case "confirm-pending":
+        runPendingConfirm();
+        break;
+      case "view-question":
+        openQuestionDetail(el.dataset.qid);
+        break;
+      case "detail-reveal":
+        toggleDetailAnswer();
+        break;
+      case "practice-single": {
+        const qid = el.dataset.qid;
+        const from = el.dataset.return || (route === "mistakes" ? "#/mistakes" : "#/bank");
+        closeModal();
+        startSingle(qid, from);
+        break;
+      }
+      case "remove-mistake": {
+        const qid = el.dataset.qid;
+        if (state.mistakes[qid]) {
+          delete state.mistakes[qid];
+          saveState();
+          updateHeader();
+          toast("已从错题本移出。");
+          if (route === "mistakes") renderMistakes();
+        }
+        break;
+      }
+      case "retry-session-wrong":
+        retryWrongOfCurrent();
+        break;
+      case "go-home":
+        go("#/home");
+        break;
+      case "bank-reset":
+        ui.bank = { search: "", ch: "all", type: "all", status: "all", page: 1 };
+        renderBank();
+        break;
+      case "bank-page":
+        ui.bank.page = Number(el.dataset.page) || 1;
+        updateBankList();
+        break;
+      case "mistake-filter-all":
+        ui.mistakeFilter = "all";
+        renderMistakes();
+        break;
+      case "open-settings":
+        openSettings();
+        break;
+      case "export-data":
+        exportData();
+        break;
+      case "import-data": {
+        const fileInput = document.getElementById("import-file");
+        if (fileInput) fileInput.click();
+        break;
+      }
+      case "reset-data":
+        resetAllData();
+        break;
+      default:
+        break;
+    }
+  }
+
+  function handleClick(e) {
+    const demo = e.target.closest("[data-demo-answer]");
+    if (demo) {
+      demoAnswer(demo);
+      return;
+    }
+    if (e.target.closest(".mobile-nav a")) closeMenu();
+    const el = e.target.closest("[data-action]");
+    if (!el) return;
+    handleAction(el.dataset.action, el);
+  }
+
+  function handleOptionChange(input) {
+    const s = liveCurrent();
+    if (!s) return;
+    const q = currentQuestion(s);
+    if (s.submitted[q.id]) return;
+    const checked = Array.from(app.querySelectorAll(".options input:checked")).map((i) => Number(i.value));
+    s.selections[q.id] = normalizeSelection(checked, q);
+    syncOptionUi(q);
+    saveState();
+  }
+
+  function handleChange(e) {
+    const t = e.target;
+    if (!t) return;
+    if (t.id === "import-file") {
+      handleImportFile(t);
+      return;
+    }
+    if (t.name === "theme-choice" || t.name === "goal-choice") {
+      applySettingsChange(t);
+      return;
+    }
+    if (t.matches && t.matches(".options input")) {
+      handleOptionChange(t);
+    }
+  }
+
+  function handleSubmit(e) {
+    if (e.target && e.target.id === "setup-form") {
+      e.preventDefault();
+      submitSetup(e.target);
+    }
+  }
+
+  function handleKeydown(e) {
+    if (modalOpen) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeModal();
+      } else if (e.key === "Tab") {
+        const panel = modalRoot.querySelector(".modal-panel");
+        if (panel) trapFocus(e, panel);
+      }
+      return;
+    }
+    if (mobileMenu.classList.contains("is-open")) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeMenu();
+      } else if (e.key === "Tab") {
+        trapFocus(e, mobileMenu);
+      }
+      return;
+    }
+    const t = e.target;
+    const editing = t && t.closest ? t.closest('input, textarea, select, [contenteditable="true"]') : null;
+    if (route === "bank" && e.key === "/" && !editing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const search = document.getElementById("bank-search");
+      if (search) {
+        e.preventDefault();
+        search.focus();
+        search.select();
+      }
+      return;
+    }
+    const hardControl = t && t.closest ? t.closest('button, a, select, textarea, input:not([type="radio"]):not([type="checkbox"]), [contenteditable="true"]') : null;
+    if (hardControl) return;
+    if (route !== "practice") return;
+    const s = liveCurrent();
+    if (!s) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const q = currentQuestion(s);
+    if (t && t.matches && t.matches('input[type="radio"]') && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (s.immediate && !s.submitted[q.id]) submitCurrent();
+      else nextQuestion();
+      return;
+    }
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      prevQuestion();
+      return;
+    }
+    if (e.key === "ArrowRight") {
+      e.preventDefault();
+      nextQuestion();
+      return;
+    }
+    if (e.key === "b" || e.key === "B") {
+      e.preventDefault();
+      toggleBookmark(q.id);
+      return;
+    }
+    let n = -1;
+    if (/^[1-9]$/.test(e.key)) n = Number(e.key) - 1;
+    else {
+      const upper = e.key.toUpperCase();
+      if (upper.length === 1 && upper >= "A" && upper <= "F") n = upper.charCodeAt(0) - 65;
+    }
+    if (n >= 0) {
+      e.preventDefault();
+      chooseOptionByNumber(n);
+    }
+  }
+
+  /* ========================================================================
+     Mobile menu
+     ======================================================================== */
+  let menuLastFocus = null;
+
+  function openMenu() {
+    if (modalOpen) return;
+    menuLastFocus = document.activeElement;
+    mobileMenu.classList.add("is-open");
+    mobileMenu.setAttribute("aria-hidden", "false");
+    menuToggle.setAttribute("aria-expanded", "true");
+    menuToggle.setAttribute("aria-label", "关闭导航菜单");
+    body.classList.add("menu-open");
+    mainEl.inert = true;
+    siteFooter.inert = true;
+    setTimeout(() => {
+      const close = document.getElementById("menu-close");
+      if (close) close.focus({ preventScroll: true });
+    }, 80);
+  }
+
+  function closeMenu() {
+    if (!mobileMenu.classList.contains("is-open")) return;
+    mobileMenu.classList.remove("is-open");
+    mobileMenu.setAttribute("aria-hidden", "true");
+    menuToggle.setAttribute("aria-expanded", "false");
+    menuToggle.setAttribute("aria-label", "打开导航菜单");
+    body.classList.remove("menu-open");
+    mainEl.inert = false;
+    siteFooter.inert = false;
+    if (menuLastFocus && document.contains(menuLastFocus)) menuLastFocus.focus({ preventScroll: true });
+    menuLastFocus = null;
+  }
+
+  /* ========================================================================
+     Boot
+     ======================================================================== */
+  function init() {
+    applyTheme();
+    updateHeader();
+    tickTimer();
+    startTimer();
+
+    document.addEventListener("click", handleClick);
+    document.addEventListener("change", handleChange);
+    document.addEventListener("submit", handleSubmit);
+    document.addEventListener("keydown", handleKeydown);
+    modalRoot.addEventListener("click", (e) => {
+      if (e.target === modalRoot) closeModal();
+    });
+
+    menuToggle.addEventListener("click", openMenu);
+    const menuClose = document.getElementById("menu-close");
+    if (menuClose) menuClose.addEventListener("click", closeMenu);
+    const mobileStart = document.getElementById("mobile-start");
+    if (mobileStart) {
+      mobileStart.addEventListener("click", () => {
+        closeMenu();
+        startDaily();
+      });
+    }
+    const mobileSettings = document.getElementById("mobile-settings");
+    if (mobileSettings) {
+      mobileSettings.addEventListener("click", () => {
+        closeMenu();
+        openSettings();
+      });
+    }
+    const themeToggle = document.getElementById("theme-toggle");
+    if (themeToggle) {
+      themeToggle.addEventListener("click", () => {
+        state.theme = state.theme === "dark" ? "light" : "dark";
+        applyTheme();
+        saveState();
+        toast(state.theme === "dark" ? "已切换到深色模式。" : "已切换到浅色模式。");
+      });
+    }
+    const settingsOpen = document.getElementById("settings-open");
+    if (settingsOpen) settingsOpen.addEventListener("click", openSettings);
+    const footerSettings = document.getElementById("footer-settings");
+    if (footerSettings) footerSettings.addEventListener("click", openSettings);
+    const headerStart = document.getElementById("header-start");
+    if (headerStart) {
+      headerStart.addEventListener("click", () => {
+        if (liveCurrent()) go("#/practice");
+        else openSetup();
+      });
+    }
+
+    window.addEventListener("hashchange", () => {
+      if (mobileMenu.classList.contains("is-open")) closeMenu();
+      renderRoute({ focus: true });
+    });
+    window.addEventListener("scroll", () => {
+      siteHeader.classList.toggle("is-scrolled", window.scrollY > 8);
+    }, { passive: true });
+    window.addEventListener("resize", () => {
+      if (window.innerWidth > 1120) closeMenu();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        if (route === "practice" && liveCurrent()) {
+          pauseCurrent();
+          saveState();
+        }
+      } else if (route === "practice" && liveCurrent()) {
+        resumeCurrent();
+        tickTimer();
+      }
+    });
+    window.addEventListener("pagehide", () => {
+      pauseCurrent();
+      saveState();
+    });
+
+    renderRoute({ focus: false, quiet: true });
+  }
+
+  init();
+})();

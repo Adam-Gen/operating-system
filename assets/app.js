@@ -1209,6 +1209,7 @@
             '</div>' +
           '</div>' +
         '</div>' +
+        '<span class="hero-lens" aria-hidden="true"></span>' +
       '</section>' +
 
       '<section class="home-section wrap" id="dashboard">' +
@@ -2613,6 +2614,38 @@
       hero.addEventListener("pointerleave", () => glow.classList.remove("is-active"));
     }
 
+    const lens = hero.querySelector(".hero-lens");
+    if (lens) {
+      let lensFrame = 0;
+      let lensX = 0;
+      let lensY = 0;
+      const moveLens = () => {
+        lensFrame = 0;
+        lens.style.translate = lensX.toFixed(1) + "px " + lensY.toFixed(1) + "px";
+      };
+      const trackLens = (e) => {
+        const rect = hero.getBoundingClientRect();
+        lensX = e.clientX - rect.left;
+        lensY = e.clientY - rect.top;
+        hero.classList.add("has-lens");
+        const hot = !!(e.target && e.target.closest && e.target.closest("button, a, .deck-card, .deck-opt, .deck-next"));
+        lens.classList.toggle("is-hot", hot);
+        if (!lensFrame) lensFrame = requestAnimationFrame(moveLens);
+      };
+      hero.addEventListener("pointerenter", trackLens);
+      hero.addEventListener("pointermove", trackLens);
+      hero.addEventListener("pointerleave", () => {
+        hero.classList.remove("has-lens");
+        lens.classList.remove("is-hot", "is-down");
+      });
+      hero.addEventListener("pointerdown", () => lens.classList.add("is-down"));
+      hero.addEventListener("pointerup", () => lens.classList.remove("is-down"));
+      hero.addEventListener("pointercancel", () => {
+        lens.classList.remove("is-down");
+        hero.classList.remove("has-lens");
+      });
+    }
+
     const stage = hero.querySelector(".hero-stage");
     const wrap = hero.querySelector(".stage-wrap");
     const tilt = hero.querySelector(".stage-tilt");
@@ -3524,6 +3557,8 @@
       siteHeader.classList.toggle("is-scrolled", window.scrollY > 8);
       updatePageProgress();
       updateHeroParallax();
+      const lensHero = app.querySelector(".hero");
+      if (lensHero && lensHero.classList.contains("has-lens")) lensHero.classList.remove("has-lens");
     }, { passive: true });
     window.addEventListener("resize", () => {
       if (window.innerWidth > 1120) closeMenu();

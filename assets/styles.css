@@ -7531,3 +7531,74 @@ body.command-open {
     letter-spacing: 0;
   }
 }
+
+@media (hover: hover) and (pointer: fine) {
+  .hero.has-lens,
+  .hero.has-lens a,
+  .hero.has-lens button {
+    cursor: none;
+  }
+}
+
+.hero-lens {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 6;
+  width: 34px;
+  height: 34px;
+  margin: -17px 0 0 -17px;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(1);
+  transition:
+    opacity 160ms ease,
+    transform 180ms var(--ease-out),
+    border-color 180ms ease,
+    background-color 180ms ease;
+}
+
+.hero.has-lens .hero-lens {
+  opacity: 1;
+}
+
+.hero-lens::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px;
+  border-radius: 50%;
+  background: var(--lime);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+
+.hero-lens.is-hot {
+  transform: scale(1.55);
+  border-color: var(--lime);
+  background: rgba(201, 245, 63, 0.18);
+}
+
+.hero-lens.is-down {
+  transform: scale(0.85);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .hero-lens {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero.has-lens {
+    cursor: auto;
+  }
+
+  .hero-lens {
+    display: none !important;
+  }
+}

@@ -21,6 +21,19 @@
       }
     } catch (e) {}
   </script>
+  <script>
+    try {
+      var bootNow = new Date();
+      var bootDay = bootNow.getFullYear() + "-" + String(bootNow.getMonth() + 1).padStart(2, "0") + "-" + String(bootNow.getDate()).padStart(2, "0");
+      var bootHome = !location.hash || location.hash === "#/home";
+      var bootReduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (bootHome && !bootReduce && localStorage.getItem("kernel-os-boot-day") !== bootDay) {
+        document.documentElement.dataset.boot = "on";
+        try { localStorage.setItem("kernel-os-boot-day", bootDay); } catch (err) {}
+        window.setTimeout(function () { document.documentElement.removeAttribute("data-boot"); }, 2600);
+      }
+    } catch (e) {}
+  </script>
   <script defer src="data/chapters.js"></script>
   <script defer src="data/ch1.js"></script>
   <script defer src="data/ch2.js"></script>
@@ -35,6 +48,25 @@
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <div class="boot-veil" aria-hidden="true">
+    <div class="boot-grid" aria-hidden="true"></div>
+    <div class="boot-inner">
+      <div class="boot-top"><span>KERNEL/OS</span><span>BOOT SEQUENCE · 2026</span></div>
+      <div class="boot-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+      <p class="boot-title">BOOTING<br><em>THE KERNEL</em></p>
+      <div class="boot-console">
+        <p style="--i:0"><b>[ OK ]</b> mount /dev/paper</p>
+        <p style="--i:1"><b>[ OK ]</b> scheduler online</p>
+        <p style="--i:2"><b>[ OK ]</b> 320 questions staged</p>
+        <p style="--i:3"><b>[ OK ]</b> local state ready</p>
+      </div>
+      <div class="boot-progress"><i></i></div>
+      <div class="boot-foot"><span>HANDING OFF TO USER SPACE</span><span>LOCAL-FIRST / NO LOGIN</span></div>
+    </div>
+  </div>
+
+  <div class="page-progress" id="page-progress" aria-hidden="true"><i id="page-progress-fill"></i></div>
 
   <svg class="svg-sprite" aria-hidden="true" focusable="false" width="0" height="0">
     <defs>
@@ -156,5 +188,9 @@
 
   <div id="toast-region" class="toast-region" role="status" aria-live="polite" aria-atomic="true"></div>
   <div id="modal-root" class="modal-root"></div>
+  <div class="route-curtain" id="route-curtain" aria-hidden="true">
+    <span class="curtain-slab"></span>
+    <span class="curtain-label">KERNEL/OS · SWITCH</span>
+  </div>
 </body>
 </html>

@@ -30,6 +30,8 @@
   const mobileMenu = document.getElementById("mobile-menu");
   const menuToggle = document.getElementById("menu-toggle");
   const body = document.body;
+  const pageProgressFill = document.getElementById("page-progress-fill");
+  const routeCurtain = document.getElementById("route-curtain");
 
   const ui = {
     bank: { search: "", ch: "all", type: "all", status: "all", page: 1 },
@@ -67,6 +69,10 @@
 
   function clamp(n, min, max) {
     return Math.max(min, Math.min(max, n));
+  }
+
+  function scrollToTopInstant() {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
   }
 
   function dateKey(ts) {
@@ -1012,6 +1018,24 @@
   /* ========================================================================
      Home
      ======================================================================== */
+  const KINETIC_ITEMS = [
+    ["进程调度", "PROCESS"],
+    ["内存分配", "MEMORY"],
+    ["缺页中断", "PAGE FAULT"],
+    ["死锁避免", "DEADLOCK"],
+    ["文件系统", "FILESYSTEM"],
+    ["设备管理", "I/O"],
+    ["虚拟存储", "VIRTUAL MEM"],
+    ["中断处理", "INTERRUPT"]
+  ];
+
+  function kineticBandMarkup() {
+    const group = KINETIC_ITEMS.map(([cn, en]) =>
+      '<span class="kinetic-item"><b>' + cn + '</b><span>' + en + '</span><i class="kinetic-dot"></i></span>'
+    ).join("");
+    return '<div class="kinetic-band" aria-hidden="true"><div class="kinetic-track">' + group + group + group + '</div></div>';
+  }
+
   function renderHome() {
     const o = overallStats();
     const due = dueQuestions();
@@ -1043,7 +1067,9 @@
         '<button class="btn btn-soft btn-wide btn-sm" type="button" data-action="start-random-exam">' + icon("shuffle") + '随机模拟卷</button>';
 
     return '<div class="view home-view">' +
+      kineticBandMarkup() +
       '<section class="hero">' +
+        '<div class="hero-aura" aria-hidden="true"><span class="aura-blob aura-one"></span><span class="aura-blob aura-two"></span><span class="aura-grid"></span><span class="hero-glow"></span></div>' +
         '<div class="hero-copy">' +
           '<p class="eyebrow reveal" style="--d:0ms"><span class="dot"></span>2026 期末冲刺 · 操作系统刷题系统</p>' +
           '<h1 class="hero-title">' +
@@ -1060,24 +1086,31 @@
         '</div>' +
         '<div class="hero-stage">' +
           '<div class="stage-wrap">' +
-            '<div class="stage-slab" aria-hidden="true"></div>' +
-            '<div class="stage-orbit" aria-hidden="true"></div>' +
-            '<div class="stage-sticker" aria-hidden="true">2026<br>FINAL<br>SPRINT</div>' +
-            '<div class="stage-note" aria-hidden="true"><i></i>' + RAW.length + ' 道题 · 100% 对齐</div>' +
-            '<div class="deck-wrap" id="demo-deck">' +
-              '<div class="deck-card back-2" aria-hidden="true"></div>' +
-              '<div class="deck-card back-1" aria-hidden="true"></div>' +
-              '<article class="deck-card front" aria-label="今日一题示例">' +
-                '<div class="deck-top"><span class="mono-label">今日一题 / FREE DEMO</span><span class="deck-chip">进程与线程</span></div>' +
-                '<p class="deck-q">某进程的时间片用完了，它会进入什么状态？</p>' +
-                '<div class="deck-options" role="group" aria-label="示例题选项">' +
-                  '<button class="deck-opt" type="button" data-demo-answer="0" data-demo-opt="0"><span class="opt-key">A</span><span>阻塞态</span></button>' +
-                  '<button class="deck-opt" type="button" data-demo-answer="1" data-demo-opt="1"><span class="opt-key">B</span><span>就绪态</span></button>' +
-                  '<button class="deck-opt" type="button" data-demo-answer="2" data-demo-opt="2"><span class="opt-key">C</span><span>终止态</span></button>' +
-                  '<button class="deck-opt" type="button" data-demo-answer="3" data-demo-opt="3"><span class="opt-key">D</span><span>创建态</span></button>' +
-                '</div>' +
-                '<div class="deck-foot" id="demo-foot"><span class="deck-foot-icon">' + icon("arrow-right") + '</span><span>点一个选项，直接看反馈</span></div>' +
-              '</article>' +
+            '<div class="stage-tilt">' +
+              '<div class="stage-core" aria-hidden="true">' +
+                '<span class="core-ring ring-a"></span>' +
+                '<span class="core-ring ring-b"></span>' +
+                '<span class="core-ring ring-c"></span>' +
+              '</div>' +
+              '<div class="stage-slab" aria-hidden="true"></div>' +
+              '<div class="stage-orbit" aria-hidden="true"></div>' +
+              '<div class="stage-sticker" aria-hidden="true">2026<br>FINAL<br>SPRINT</div>' +
+              '<div class="stage-note" aria-hidden="true"><i></i>' + RAW.length + ' 道题 · 100% 对齐</div>' +
+              '<div class="deck-wrap" id="demo-deck">' +
+                '<div class="deck-card back-2" aria-hidden="true"></div>' +
+                '<div class="deck-card back-1" aria-hidden="true"></div>' +
+                '<article class="deck-card front" aria-label="今日一题示例">' +
+                  '<div class="deck-top"><span class="mono-label">今日一题 / FREE DEMO</span><span class="deck-chip">进程与线程</span></div>' +
+                  '<p class="deck-q">某进程的时间片用完了，它会进入什么状态？</p>' +
+                  '<div class="deck-options" role="group" aria-label="示例题选项">' +
+                    '<button class="deck-opt" type="button" data-demo-answer="0" data-demo-opt="0"><span class="opt-key">A</span><span>阻塞态</span></button>' +
+                    '<button class="deck-opt" type="button" data-demo-answer="1" data-demo-opt="1"><span class="opt-key">B</span><span>就绪态</span></button>' +
+                    '<button class="deck-opt" type="button" data-demo-answer="2" data-demo-opt="2"><span class="opt-key">C</span><span>终止态</span></button>' +
+                    '<button class="deck-opt" type="button" data-demo-answer="3" data-demo-opt="3"><span class="opt-key">D</span><span>创建态</span></button>' +
+                  '</div>' +
+                  '<div class="deck-foot" id="demo-foot"><span class="deck-foot-icon">' + icon("arrow-right") + '</span><span>点一个选项，直接看反馈</span></div>' +
+                '</article>' +
+              '</div>' +
             '</div>' +
           '</div>' +
         '</div>' +
@@ -1417,7 +1450,7 @@
       '</div>' +
     '</div>';
 
-    if (!opts.keepScroll) window.scrollTo(0, 0);
+    if (!opts.keepScroll) scrollToTopInstant();
     if (opts.focus === "primary") {
       const btn = app.querySelector(".question-actions-right .btn");
       if (btn) btn.focus({ preventScroll: true });
@@ -1599,7 +1632,7 @@
         '</aside>' +
       '</div>' +
     '</div>';
-    window.scrollTo(0, 0);
+    scrollToTopInstant();
   }
 
   /* ========================================================================
@@ -2428,8 +2461,147 @@
     else location.hash = hash;
   }
 
+  let lastRenderedRoute = null;
+  let revealObserver = null;
+  let routeCurtainTimer = 0;
+
+  function reducedMotion() {
+    return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+
+  function updatePageProgress() {
+    if (!pageProgressFill) return;
+    const max = document.documentElement.scrollHeight - window.innerHeight;
+    const progress = max > 0 ? clamp(window.scrollY / max, 0, 1) : 0;
+    pageProgressFill.style.transform = "scaleX(" + progress.toFixed(4) + ")";
+    const rail = pageProgressFill.parentElement;
+    if (rail) rail.classList.toggle("is-visible", window.scrollY > 8);
+  }
+
+  function playRouteCurtain() {
+    if (!routeCurtain || reducedMotion()) return;
+    routeCurtain.classList.remove("is-sweeping");
+    void routeCurtain.offsetWidth;
+    routeCurtain.classList.add("is-sweeping");
+    if (routeCurtainTimer) clearTimeout(routeCurtainTimer);
+    routeCurtainTimer = setTimeout(() => routeCurtain.classList.remove("is-sweeping"), 700);
+  }
+
+  function setupHeroMotion() {
+    const hero = app.querySelector(".hero");
+    if (!hero || reducedMotion()) return;
+    if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+
+    const glow = hero.querySelector(".hero-glow");
+    if (glow) {
+      let glowFrame = 0;
+      let glowX = 0;
+      let glowY = 0;
+      const moveGlow = () => {
+        glowFrame = 0;
+        glow.style.transform = "translate3d(" + glowX.toFixed(1) + "px," + glowY.toFixed(1) + "px,0)";
+      };
+      hero.addEventListener("pointerenter", () => glow.classList.add("is-active"));
+      hero.addEventListener("pointermove", (e) => {
+        const rect = hero.getBoundingClientRect();
+        glowX = e.clientX - rect.left;
+        glowY = e.clientY - rect.top;
+        if (!glowFrame) glowFrame = requestAnimationFrame(moveGlow);
+      });
+      hero.addEventListener("pointerleave", () => glow.classList.remove("is-active"));
+    }
+
+    const stage = hero.querySelector(".hero-stage");
+    const wrap = hero.querySelector(".stage-wrap");
+    const tilt = hero.querySelector(".stage-tilt");
+    if (!stage || !wrap || !tilt) return;
+
+    let frame = 0;
+    let tx = 0;
+    let ty = 0;
+    const apply = () => {
+      frame = 0;
+      tilt.style.transform = "rotateX(" + (-ty * 9).toFixed(2) + "deg) rotateY(" + (tx * 11).toFixed(2) + "deg)";
+    };
+    stage.addEventListener("pointerenter", () => wrap.classList.add("is-tilting"));
+    stage.addEventListener("pointermove", (e) => {
+      const rect = stage.getBoundingClientRect();
+      tx = clamp((e.clientX - rect.left) / rect.width - 0.5, -0.5, 0.5) * 2;
+      ty = clamp((e.clientY - rect.top) / rect.height - 0.5, -0.5, 0.5) * 2;
+      if (!frame) frame = requestAnimationFrame(apply);
+    });
+    stage.addEventListener("pointerleave", () => {
+      wrap.classList.remove("is-tilting");
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      tilt.style.transform = "";
+    });
+  }
+
+  function updateHeroParallax() {
+    const hero = app.querySelector(".hero");
+    if (!hero) return;
+    const copy = hero.querySelector(".hero-copy");
+    const stage = hero.querySelector(".hero-stage");
+    if (!copy || !stage) return;
+    if (reducedMotion()) {
+      copy.style.transform = "";
+      stage.style.transform = "";
+      return;
+    }
+    const progress = clamp(window.scrollY / Math.max(window.innerHeight, 1), 0, 1);
+    if (progress <= 0.002) {
+      copy.style.transform = "";
+      stage.style.transform = "";
+      return;
+    }
+    copy.style.transform = "translate3d(0," + (progress * 18).toFixed(2) + "px,0)";
+    stage.style.transform = "translate3d(0," + (progress * 8).toFixed(2) + "px,0) scale(" + (1 - progress * 0.012).toFixed(4) + ")";
+  }
+
+  function setupHomeReveals() {
+    if (revealObserver) {
+      revealObserver.disconnect();
+      revealObserver = null;
+    }
+    if (route !== "home" || reducedMotion() || !("IntersectionObserver" in window)) return;
+    const targets = Array.from(app.querySelectorAll(
+      ".home-section .section-head, .dash-grid > .plan-card, .stat-grid > .stat-card, .dash-lower .panel-card, .cta-band"
+    ));
+    if (!targets.length) return;
+
+    targets.forEach((el, i) => {
+      el.classList.add("reveal-item");
+      el.style.setProperty("--reveal-delay", (i % 4) * 70 + "ms");
+    });
+    revealObserver = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        entry.target.classList.add("is-revealed");
+        if (revealObserver) revealObserver.unobserve(entry.target);
+      });
+    }, { threshold: 0.12, rootMargin: "0px 0px -6% 0px" });
+    targets.forEach((el) => revealObserver.observe(el));
+  }
+
+  function setupRouteMotion() {
+    if (revealObserver) {
+      revealObserver.disconnect();
+      revealObserver = null;
+    }
+    if (route === "home") {
+      setupHeroMotion();
+      setupHomeReveals();
+    }
+    updateHeroParallax();
+    updatePageProgress();
+  }
+
   function renderRoute(opts) {
     opts = opts || {};
+    const previousRendered = lastRenderedRoute;
     const next = parseRoute();
     if (route === "practice" && next !== "practice" && liveCurrent()) {
       pauseCurrent();
@@ -2455,8 +2627,18 @@
     } else if (route === "stats") {
       renderStats();
     }
+    const routeChanged = previousRendered && previousRendered !== route;
+    if (routeChanged) {
+      if (route !== "home") {
+        const view = app.querySelector(".view");
+        if (view) view.classList.add("route-arrive");
+      }
+      playRouteCurtain();
+    }
+    lastRenderedRoute = route;
+    if (!opts.keepScroll && !opts.quiet) scrollToTopInstant();
+    setupRouteMotion();
     if (route === "home" || route === "result" || route === "stats") animateRings(app);
-    if (!opts.keepScroll && !opts.quiet) window.scrollTo(0, 0);
     if (opts.focus) {
       requestAnimationFrame(() => {
         if (route === "practice" && liveCurrent()) {
@@ -2694,7 +2876,7 @@
       case "bank-homework":
         ui.bank = { search: "学习通", ch: "all", type: "all", status: "all", page: 1 };
         renderBank();
-        window.scrollTo(0, 0);
+        scrollToTopInstant();
         break;
       case "bank-page":
         ui.bank.page = Number(el.dataset.page) || 1;
@@ -2966,9 +3148,13 @@
     });
     window.addEventListener("scroll", () => {
       siteHeader.classList.toggle("is-scrolled", window.scrollY > 8);
+      updatePageProgress();
+      updateHeroParallax();
     }, { passive: true });
     window.addEventListener("resize", () => {
       if (window.innerWidth > 1120) closeMenu();
+      updatePageProgress();
+      updateHeroParallax();
     });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {

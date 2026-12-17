@@ -404,6 +404,22 @@
     if (btn) btn.setAttribute("aria-label", state.theme === "dark" ? "切换到浅色模式" : "切换到深色模式");
   }
 
+  function revealTheme(apply, event) {
+    const animate = document.startViewTransition && !reducedMotion() && event && event.detail !== 0;
+    if (!animate) {
+      apply();
+      return;
+    }
+    const root = document.documentElement;
+    root.style.setProperty("--theme-x", (Number.isFinite(event.clientX) ? event.clientX : window.innerWidth / 2) + "px");
+    root.style.setProperty("--theme-y", (Number.isFinite(event.clientY) ? event.clientY : window.innerHeight / 2) + "px");
+    try {
+      document.startViewTransition(apply);
+    } catch (err) {
+      apply();
+    }
+  }
+
   /* ------------------------------------------------------------------------
      Learning analytics
      ------------------------------------------------------------------------ */
@@ -1083,6 +1099,44 @@
     return '<div class="kinetic-band" aria-hidden="true"><div class="kinetic-track">' + group + group + group + '</div></div>';
   }
 
+  const DEMO_QUESTIONS = [
+    {
+      tag: "进程与线程",
+      q: "某进程的时间片用完了，它会进入什么状态？",
+      opts: ["阻塞态", "就绪态", "终止态", "创建态"],
+      answer: 1,
+      ok: "时间片用完 → 就绪态，等待下次调度。",
+      no: "再想想：时间片用完只是让出处理机，并没有等待某个事件。"
+    },
+    {
+      tag: "虚拟存储器",
+      q: "哪种页面置换算法可能产生 Belady 异常？",
+      opts: ["LRU", "OPT", "FIFO", "Clock"],
+      answer: 2,
+      ok: "FIFO 可能产生 Belady 异常：帧数增加，缺页反而变多。",
+      no: "再想想：Belady 异常和页面进入内存的先后顺序有关。"
+    },
+    {
+      tag: "死锁避免",
+      q: "系统处于安全状态意味着什么？",
+      opts: ["一定不会死锁", "一定已经死锁", "存在安全序列", "资源已经耗尽"],
+      answer: 2,
+      ok: "安全状态 = 存在安全序列，按该序列推进，所有进程都能完成。",
+      no: "再想想：安全状态讨论的是「是否存在一种推进顺序」。"
+    }
+  ];
+
+  function demoCardInner(index) {
+    const demo = DEMO_QUESTIONS[index] || DEMO_QUESTIONS[0];
+    const step = String(index + 1).padStart(2, "0") + " / " + String(DEMO_QUESTIONS.length).padStart(2, "0");
+    return '<div class="deck-top"><span class="mono-label">今日一题 / FREE DEMO <i class="deck-count">' + step + '</i></span><span class="deck-chip">' + esc(demo.tag) + '</span></div>' +
+      '<p class="deck-q">' + esc(demo.q) + '</p>' +
+      '<div class="deck-options" role="group" aria-label="示例题选项">' +
+      demo.opts.map((opt, i) => '<button class="deck-opt" type="button" data-demo-answer="' + demo.answer + '" data-demo-opt="' + i + '"><span class="opt-key">' + LETTERS[i] + '</span><span>' + esc(opt) + '</span></button>').join("") +
+      '</div>' +
+      '<div class="deck-foot" id="demo-foot" aria-live="polite"><span class="deck-foot-icon">' + icon("arrow-right") + '</span><span>点一个选项，直接看反馈</span></div>';
+  }
+
   function renderHome() {
     const o = overallStats();
     const due = dueQuestions();
@@ -1147,20 +1201,10 @@
               '<div class="stage-orbit" aria-hidden="true"></div>' +
               '<div class="stage-sticker" aria-hidden="true">2026<br>FINAL<br>SPRINT</div>' +
               '<div class="stage-note" aria-hidden="true"><i></i>' + RAW.length + ' 道题 · 100% 对齐</div>' +
-              '<div class="deck-wrap" id="demo-deck">' +
+              '<div class="deck-wrap" id="demo-deck" data-demo-index="0">' +
                 '<div class="deck-card back-2" aria-hidden="true"></div>' +
                 '<div class="deck-card back-1" aria-hidden="true"></div>' +
-                '<article class="deck-card front" aria-label="今日一题示例">' +
-                  '<div class="deck-top"><span class="mono-label">今日一题 / FREE DEMO</span><span class="deck-chip">进程与线程</span></div>' +
-                  '<p class="deck-q">某进程的时间片用完了，它会进入什么状态？</p>' +
-                  '<div class="deck-options" role="group" aria-label="示例题选项">' +
-                    '<button class="deck-opt" type="button" data-demo-answer="0" data-demo-opt="0"><span class="opt-key">A</span><span>阻塞态</span></button>' +
-                    '<button class="deck-opt" type="button" data-demo-answer="1" data-demo-opt="1"><span class="opt-key">B</span><span>就绪态</span></button>' +
-                    '<button class="deck-opt" type="button" data-demo-answer="2" data-demo-opt="2"><span class="opt-key">C</span><span>终止态</span></button>' +
-                    '<button class="deck-opt" type="button" data-demo-answer="3" data-demo-opt="3"><span class="opt-key">D</span><span>创建态</span></button>' +
-                  '</div>' +
-                  '<div class="deck-foot" id="demo-foot"><span class="deck-foot-icon">' + icon("arrow-right") + '</span><span>点一个选项，直接看反馈</span></div>' +
-                '</article>' +
+                '<article class="deck-card front" aria-label="今日一题示例">' + demoCardInner(0) + '</article>' +
               '</div>' +
             '</div>' +
           '</div>' +
@@ -2340,7 +2384,7 @@
               '<input id="import-file" type="file" accept="application/json,.json" hidden>' +
             '</div>' +
           '</div>' +
-          '<div class="settings-row"><div class="settings-row-info"><strong>答题快捷键</strong><span>只用键盘也能连续刷题；在输入框中输入时不会触发。</span></div>' +
+          '<div class="settings-row"><div class="settings-row-info"><strong>快捷键</strong><span>只用键盘也能连续刷题；随时按 Ctrl / ⌘ + K 打开命令面板。</span></div>' +
             '<div class="shortcut-grid">' +
               '<div><kbd>A</kbd><kbd>B</kbd><kbd>C</kbd><kbd>D</kbd> 选择选项</div>' +
               '<div><kbd>1</kbd>–<kbd>4</kbd> 选择选项</div>' +
@@ -2348,6 +2392,7 @@
               '<div><kbd>←</kbd><kbd>→</kbd> 上一题 / 下一题</div>' +
               '<div><kbd>B</kbd> 收藏当前题</div>' +
               '<div><kbd>/</kbd> 在题库中聚焦搜索</div>' +
+              '<div><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd> 打开命令面板</div>' +
             '</div>' +
           '</div>' +
           '<div class="settings-row"><div class="settings-row-info"><strong>清空所有学习记录</strong><span>将删除作答历史、错题本、收藏、练习进度和设置。此操作不可恢复。</span></div>' +
@@ -2582,6 +2627,7 @@
     };
     stage.addEventListener("pointerenter", () => wrap.classList.add("is-tilting"));
     stage.addEventListener("pointermove", (e) => {
+      if (e.target.closest && e.target.closest("button, a, input, select, textarea")) return;
       const rect = stage.getBoundingClientRect();
       tx = clamp((e.clientX - rect.left) / rect.width - 0.5, -0.5, 0.5) * 2;
       ty = clamp((e.clientY - rect.top) / rect.height - 0.5, -0.5, 0.5) * 2;
@@ -2802,27 +2848,66 @@
     }
   }
 
-  function demoAnswer(btn) {
+  function demoAnswer(btn, event) {
     const deck = document.getElementById("demo-deck");
-    if (!deck || deck.classList.contains("is-solved")) return;
-    const index = Number(btn.dataset.demoAnswer);
-    const correct = index === 1;
+    if (!deck || deck.classList.contains("is-solved") || deck.classList.contains("is-swapping") || deck.classList.contains("is-entering")) return;
+    const demo = DEMO_QUESTIONS[Number(deck.dataset.demoIndex) || 0] || DEMO_QUESTIONS[0];
+    const index = Number(btn.dataset.demoOpt);
+    const correct = index === demo.answer;
     const options = Array.from(deck.querySelectorAll(".deck-opt"));
     options.forEach((opt) => {
       opt.classList.remove("is-correct", "is-wrong");
       const n = Number(opt.dataset.demoOpt);
       if (n === index) opt.classList.add(correct ? "is-correct" : "is-wrong");
-      if (correct && n === 1) opt.classList.add("is-correct");
+      if (correct && n === demo.answer) opt.classList.add("is-correct");
     });
     const foot = document.getElementById("demo-foot");
-    if (correct) deck.classList.add("is-solved");
+    if (correct) {
+      deck.classList.add("is-solved");
+      options.forEach((opt) => { opt.disabled = true; });
+    }
     if (foot) {
       foot.classList.toggle("is-ok", correct);
       foot.classList.toggle("is-no", !correct);
       foot.innerHTML = '<span class="deck-foot-icon">' + icon(correct ? "check" : "x") + '</span><span>' +
-        (correct ? "答对了。时间片用完 → 就绪态，等待下一次调度。" : "再想想：时间片用完只是让出处理机，并没有等待某个事件。") +
-        "</span>";
+        esc(correct ? demo.ok : demo.no) + "</span>" +
+        (correct ? '<button class="deck-next" type="button" data-demo-next>下一题 ' + icon("arrow-right") + '</button>' : "");
+      if (correct && event && event.detail === 0) {
+        const next = foot.querySelector(".deck-next");
+        if (next) next.focus({ preventScroll: true });
+      }
     }
+  }
+
+  function demoNext(event) {
+    const deck = document.getElementById("demo-deck");
+    if (!deck || deck.classList.contains("is-swapping") || deck.classList.contains("is-entering")) return;
+    const front = deck.querySelector(".deck-card.front");
+    if (!front) return;
+    const next = (Number(deck.dataset.demoIndex) || 0) + 1;
+    const nextIndex = next >= DEMO_QUESTIONS.length ? 0 : next;
+    const wasKeyboard = event && event.detail === 0;
+    const animate = !reducedMotion() && !wasKeyboard;
+    const swap = () => {
+      deck.dataset.demoIndex = String(nextIndex);
+      front.innerHTML = demoCardInner(nextIndex);
+      deck.classList.remove("is-solved", "is-swapping");
+      if (animate) {
+        deck.classList.add("is-entering");
+        window.setTimeout(() => deck.classList.remove("is-entering"), 240);
+      }
+      if (wasKeyboard) {
+        const first = front.querySelector(".deck-opt");
+        if (first) first.focus({ preventScroll: true });
+      }
+    };
+    if (!animate) {
+      swap();
+      return;
+    }
+    deck.classList.remove("is-solved");
+    deck.classList.add("is-swapping");
+    window.setTimeout(swap, 140);
   }
 
   function submitSetup(form) {
@@ -2993,7 +3078,12 @@
   function handleClick(e) {
     const demo = e.target.closest("[data-demo-answer]");
     if (demo) {
-      demoAnswer(demo);
+      demoAnswer(demo, e);
+      return;
+    }
+    const demoNextButton = e.target.closest("[data-demo-next]");
+    if (demoNextButton) {
+      demoNext(e);
       return;
     }
     if (e.target.closest(".mobile-nav a")) closeMenu();
@@ -3055,6 +3145,8 @@
   }
 
   function handleKeydown(e) {
+    const commandDialog = document.getElementById("command-dialog");
+    if (commandDialog && commandDialog.open) return;
     if (modalOpen) {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -3171,6 +3263,199 @@
     menuLastFocus = null;
   }
 
+  function setupCommandPalette() {
+    const dialog = document.getElementById("command-dialog");
+    if (!dialog || typeof dialog.showModal !== "function") return;
+    const input = document.getElementById("command-input");
+    const results = document.getElementById("command-results");
+    const status = document.getElementById("command-status");
+    const closeButton = document.getElementById("command-close");
+    const trigger = document.getElementById("command-open");
+    const keyHint = document.getElementById("cmd-open-key");
+    if (!input || !results || !status || !closeButton) return;
+    const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || "");
+    const keyLabel = isMac ? "⌘K" : "Ctrl K";
+    if (keyHint) keyHint.textContent = keyLabel;
+    if (trigger) trigger.title = "命令面板 · " + keyLabel;
+    input.placeholder = "搜索命令或 " + RAW.length + " 道题…";
+    input.setAttribute("aria-expanded", "false");
+
+    let items = [];
+    let activeIndex = -1;
+    let pendingAction = null;
+
+    const commandItems = () => {
+      const themeLabel = state.theme === "dark" ? "切换到浅色模式" : "切换到深色模式";
+      return [
+        { kind: "命令", icon: "target", title: "开始今日练习", sub: "按到期复习与错题生成 15 题", keys: "daily today practice 今日 练习", run: startDaily },
+        { kind: "命令", icon: "trophy", title: "随机模拟卷", sub: "20 题 · 24 分钟 · 交卷后统一批改", keys: "random exam 模拟 考试", run: startRandomExam },
+        { kind: "命令", icon: "sliders", title: "自定义组卷", sub: "选择章节、题型、题量与模式", keys: "setup custom 组卷 章节", run: openSetup },
+        { kind: "命令", icon: "search", title: "打开题库", sub: "搜索 / 筛选 " + RAW.length + " 道题", keys: "bank question 题库 搜索", run: () => go("#/bank") },
+        { kind: "命令", icon: "alert", title: "打开错题本", sub: "集中重做做错的题", keys: "mistake wrong 错题", run: () => go("#/mistakes") },
+        { kind: "命令", icon: "chart", title: "查看学情", sub: "正确率、章节进度与 14 天轨迹", keys: "stats progress 学情", run: () => go("#/stats") },
+        { kind: "命令", icon: state.theme === "dark" ? "sun" : "moon", title: themeLabel, sub: "当前主题：" + (state.theme === "dark" ? "深色" : "浅色"), keys: "theme dark light 主题 深色 浅色", run: () => { state.theme = state.theme === "dark" ? "light" : "dark"; applyTheme(); saveState(); toast(state.theme === "dark" ? "已切换到深色模式。" : "已切换到浅色模式。"); } },
+        { kind: "命令", icon: "spark", title: "重播 Cold Boot", sub: "清除今日标记，回到首页重新开机", keys: "boot replay 重播 开机 开场", run: () => { try { localStorage.removeItem("kernel-os-boot-day"); } catch (e) {} if (location.hash && location.hash !== "#/home") location.hash = "#/home"; window.setTimeout(() => location.reload(), 90); } },
+        { kind: "命令", icon: "sliders", title: "设置与数据", sub: "每日目标、导出、导入与清空", keys: "settings export import 设置 导出 导入", run: openSettings }
+      ];
+    };
+
+    const questionItems = (query) => {
+      if (!query) return [];
+      const hits = [];
+      for (const q of RAW) {
+        const hay = [q.q, q.exp, q.topic, q.src, q.id, (q.opts || []).join(" "), (q.blanks || []).flat().join(" ")].join(" ").toLowerCase();
+        if (!hay.includes(query)) continue;
+        const chapter = CH_MAP.get(q.ch);
+        hits.push({
+          kind: "题目",
+          icon: "bookmark",
+          title: q.q,
+          sub: "第 " + q.ch + " 章 · " + (TYPE_NAME[q.type] || "题目") + " · " + q.topic + (chapter ? " · " + chapter.short : ""),
+          qid: q.id
+        });
+        if (hits.length >= 7) break;
+      }
+      return hits;
+    };
+
+    const buildItems = (query) => {
+      const needle = query.trim().toLowerCase();
+      const commands = commandItems().filter((item) => !needle || (item.title + " " + item.sub + " " + item.keys).toLowerCase().includes(needle));
+      if (!needle) return commands;
+      return commands.concat(questionItems(needle)).slice(0, 14);
+    };
+
+    const setActive = (index) => {
+      if (!items.length) return;
+      activeIndex = (index + items.length) % items.length;
+      Array.from(results.children).forEach((el, i) => {
+        const on = i === activeIndex;
+        el.classList.toggle("is-active", on);
+        el.setAttribute("aria-selected", on ? "true" : "false");
+      });
+      input.setAttribute("aria-activedescendant", "cmd-opt-" + activeIndex);
+      const active = results.children[activeIndex];
+      if (active) active.scrollIntoView({ block: "nearest" });
+    };
+
+    const render = (query) => {
+      items = buildItems(query);
+      activeIndex = items.length ? 0 : -1;
+      results.innerHTML = items.length
+        ? items.map((item, i) =>
+            '<div class="cmd-item" id="cmd-opt-' + i + '" role="option" aria-selected="false" data-cmd-index="' + i + '">' +
+              '<span class="cmd-item-icon">' + icon(item.icon) + '</span>' +
+              '<span class="cmd-item-copy"><strong>' + esc(item.title) + '</strong><small>' + esc(item.sub) + '</small></span>' +
+              '<span class="cmd-kind">' + esc(item.kind) + '</span>' +
+            '</div>'
+          ).join("")
+        : '<div class="cmd-empty">没有匹配的命令或题目。<br>换个关键词，或先选择「打开题库」。</div>';
+      status.textContent = items.length
+        ? (query.trim() ? items.length + " 条结果" : "常用命令 · " + RAW.length + " 道题可搜索")
+        : "没有匹配结果";
+      input.setAttribute("aria-activedescendant", activeIndex >= 0 ? "cmd-opt-" + activeIndex : "");
+      if (activeIndex >= 0) {
+        const first = results.children[activeIndex];
+        first.classList.add("is-active");
+        first.setAttribute("aria-selected", "true");
+      }
+    };
+
+    const execute = (item) => {
+      if (!item) return;
+      pendingAction = item.run || (item.qid ? () => openQuestionDetail(item.qid) : null);
+      closeCommand();
+    };
+
+    const openCommand = () => {
+      if (dialog.open || modalOpen) return;
+      if (mobileMenu.classList.contains("is-open")) closeMenu();
+      input.value = "";
+      render("");
+      dialog.showModal();
+      body.classList.add("command-open");
+      input.setAttribute("aria-expanded", "true");
+      if (trigger) trigger.setAttribute("aria-expanded", "true");
+      input.focus({ preventScroll: true });
+    };
+
+    const closeCommand = () => {
+      if (dialog.open) dialog.close();
+    };
+
+    input.addEventListener("input", () => render(input.value));
+    results.addEventListener("click", (event) => {
+      const item = event.target.closest(".cmd-item");
+      if (!item) return;
+      execute(items[Number(item.dataset.cmdIndex)]);
+    });
+    results.addEventListener("pointermove", (event) => {
+      const item = event.target.closest(".cmd-item");
+      if (!item) return;
+      const index = Number(item.dataset.cmdIndex);
+      if (index !== activeIndex) setActive(index);
+    });
+    closeButton.addEventListener("click", closeCommand);
+    if (trigger) trigger.addEventListener("click", openCommand);
+
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) closeCommand();
+    });
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      closeCommand();
+    });
+    dialog.addEventListener("close", () => {
+      body.classList.remove("command-open");
+      input.setAttribute("aria-expanded", "false");
+      if (trigger) trigger.setAttribute("aria-expanded", "false");
+      const action = pendingAction;
+      pendingAction = null;
+      if (action) window.setTimeout(action, 0);
+    });
+    dialog.addEventListener("keydown", (event) => {
+      if (event.isComposing) return;
+      const key = event.key;
+      const inInput = event.target === input;
+      if ((event.metaKey || event.ctrlKey) && key.toLowerCase() === "k") {
+        event.preventDefault();
+        closeCommand();
+        event.stopPropagation();
+        return;
+      }
+      if (key === "Escape") {
+        event.preventDefault();
+        closeCommand();
+        event.stopPropagation();
+        return;
+      }
+      if (inInput && (key === "ArrowDown" || key === "ArrowUp")) {
+        event.preventDefault();
+        setActive(activeIndex + (key === "ArrowDown" ? 1 : -1));
+        event.stopPropagation();
+        return;
+      }
+      if (inInput && key === "Enter") {
+        event.preventDefault();
+        if (items[activeIndex]) execute(items[activeIndex]);
+        event.stopPropagation();
+        return;
+      }
+      event.stopPropagation();
+    });
+    window.addEventListener("keydown", (event) => {
+      if (event.isComposing || modalOpen) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        if (dialog.open) return;
+        event.preventDefault();
+        openCommand();
+      }
+    });
+    window.addEventListener("hashchange", () => {
+      if (dialog.open) closeCommand();
+    });
+  }
+
   /* ========================================================================
      Boot
      ======================================================================== */
@@ -3179,6 +3464,7 @@
     updateHeader();
     tickTimer();
     startTimer();
+    setupCommandPalette();
 
     document.addEventListener("click", handleClick);
     document.addEventListener("change", handleChange);
@@ -3208,11 +3494,14 @@
     }
     const themeToggle = document.getElementById("theme-toggle");
     if (themeToggle) {
-      themeToggle.addEventListener("click", () => {
-        state.theme = state.theme === "dark" ? "light" : "dark";
-        applyTheme();
-        saveState();
-        toast(state.theme === "dark" ? "已切换到深色模式。" : "已切换到浅色模式。");
+      themeToggle.addEventListener("click", (event) => {
+        const nextTheme = state.theme === "dark" ? "light" : "dark";
+        revealTheme(() => {
+          state.theme = nextTheme;
+          applyTheme();
+          saveState();
+          toast(state.theme === "dark" ? "已切换到深色模式。" : "已切换到浅色模式。");
+        }, event);
       });
     }
     const settingsOpen = document.getElementById("settings-open");

@@ -127,6 +127,10 @@
       </nav>
 
       <div class="header-actions">
+        <button class="cmd-open" id="command-open" type="button" aria-label="打开命令面板" aria-haspopup="dialog" aria-controls="command-dialog" aria-expanded="false" aria-keyshortcuts="Meta+K Control+K" title="命令面板 · Ctrl/⌘ K">
+          <svg aria-hidden="true"><use href="#i-search"></use></svg>
+          <span class="cmd-open-key" id="cmd-open-key" aria-hidden="true">Ctrl K</span>
+        </button>
         <button class="icon-btn" id="theme-toggle" type="button" aria-label="切换到深色模式" title="切换主题">
           <svg aria-hidden="true"><use id="theme-icon" href="#i-moon"></use></svg>
         </button>
@@ -185,6 +189,25 @@
       </div>
     </div>
   </footer>
+
+  <dialog class="cmd-dialog" id="command-dialog" aria-labelledby="command-title">
+    <div class="cmd-panel">
+      <div class="cmd-head">
+        <span class="cmd-mark" aria-hidden="true"><svg><use href="#i-search"></use></svg></span>
+        <h2 class="sr-only" id="command-title">命令面板</h2>
+        <input class="cmd-input" id="command-input" type="text" role="combobox" aria-label="搜索命令或题目" aria-autocomplete="list" aria-expanded="true" aria-controls="command-results" aria-activedescendant="" placeholder="搜索命令或 320 道题…" autocomplete="off" spellcheck="false">
+        <button class="cmd-close" id="command-close" type="button" aria-label="关闭命令面板"><svg aria-hidden="true"><use href="#i-x"></use></svg></button>
+      </div>
+      <p class="cmd-status" id="command-status" aria-live="polite">输入关键词，或直接选择命令</p>
+      <div class="cmd-results" id="command-results" role="listbox" aria-labelledby="command-title"></div>
+      <div class="cmd-foot" aria-hidden="true">
+        <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+        <span><kbd>↵</kbd> 执行</span>
+        <span><kbd>Esc</kbd> 关闭</span>
+        <span class="cmd-foot-brand">KERNEL/OS · COMMAND</span>
+      </div>
+    </div>
+  </dialog>
 
   <div id="toast-region" class="toast-region" role="status" aria-live="polite" aria-atomic="true"></div>
   <div id="modal-root" class="modal-root"></div>

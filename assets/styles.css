@@ -7062,3 +7062,472 @@ html[data-boot="on"] .stage-wrap {
     display: none !important;
   }
 }
+
+/* ==========================================================================
+   Interactive pass — demo card cycling, theme reveal, command palette
+   ========================================================================== */
+.deck-count {
+  margin-left: 7px;
+  color: var(--muted);
+  font-style: normal;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.deck-opt:disabled {
+  cursor: default;
+  pointer-events: none;
+}
+
+.deck-next {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-height: 30px;
+  margin-left: auto;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--surface);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 750;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 160ms var(--ease-out), opacity 160ms ease;
+}
+
+.deck-next:active {
+  transform: scale(0.96);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .deck-next:hover {
+    transform: translateY(-1px);
+  }
+}
+
+.deck-next svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+}
+
+.deck-wrap.is-swapping .deck-card.front {
+  animation: demo-card-out 140ms var(--ease-out) both;
+}
+
+.deck-wrap.is-entering .deck-card.front {
+  animation: demo-card-in 220ms var(--ease-out) both;
+}
+
+@keyframes demo-card-out {
+  from {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) rotate(var(--rot));
+  }
+  to {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--dx) + 22px), calc(-50% + var(--dy) - 10px)) rotate(var(--rot));
+  }
+}
+
+@keyframes demo-card-in {
+  from {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--dx) - 22px), calc(-50% + var(--dy) + 10px)) rotate(var(--rot));
+  }
+  to {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) rotate(var(--rot));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .deck-wrap.is-swapping .deck-card.front,
+  .deck-wrap.is-entering .deck-card.front {
+    animation: none !important;
+  }
+}
+
+::view-transition-group(root),
+::view-transition-old(root) {
+  animation: none;
+}
+
+::view-transition-new(root) {
+  clip-path: circle(0 at var(--theme-x, 50%) var(--theme-y, 50%));
+  animation: theme-circle-reveal 600ms var(--ease-in-out) both;
+}
+
+@keyframes theme-circle-reveal {
+  from {
+    clip-path: circle(0 at var(--theme-x, 50%) var(--theme-y, 50%));
+  }
+  to {
+    clip-path: circle(110vmax at var(--theme-x, 50%) var(--theme-y, 50%));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(root),
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none !important;
+  }
+}
+
+.cmd-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  transition: border-color 160ms ease, background-color 160ms ease, transform 150ms var(--ease-out);
+}
+
+.cmd-open svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cmd-open-key {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.cmd-open:hover {
+  border-color: var(--ink);
+  background: var(--surface-2);
+}
+
+.cmd-open:active {
+  transform: scale(0.96);
+}
+
+body.command-open {
+  overflow: hidden;
+}
+
+.cmd-dialog {
+  --cmd-max: min(82vh, 700px);
+  width: min(680px, calc(100vw - 28px));
+  max-height: var(--cmd-max);
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 24px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 34px 100px rgba(8, 12, 10, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  overflow: hidden;
+}
+
+.cmd-dialog::backdrop {
+  background: rgba(8, 12, 10, 0.58);
+  backdrop-filter: blur(7px);
+}
+
+.cmd-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--cmd-max);
+  overflow: hidden;
+}
+
+.cmd-head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 15px 16px 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.cmd-mark {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.cmd-mark svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cmd-input {
+  min-width: 0;
+  flex: 1;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 19px;
+  font-weight: 720;
+  letter-spacing: -0.025em;
+}
+
+.cmd-input::placeholder {
+  color: var(--muted);
+  font-weight: 550;
+}
+
+.cmd-close {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border: 0;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.cmd-close:hover {
+  color: var(--ink);
+  background: var(--line);
+}
+
+.cmd-close svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.cmd-status {
+  margin: 0;
+  padding: 10px 20px 6px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.cmd-results {
+  display: grid;
+  gap: 2px;
+  min-height: 0;
+  padding: 2px 8px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.cmd-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.cmd-item.is-active {
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.cmd-item-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--muted);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.cmd-item.is-active .cmd-item-icon {
+  background: var(--lime);
+  color: #111512;
+}
+
+.cmd-item-icon svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cmd-item-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.cmd-item-copy strong {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmd-item-copy small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmd-kind {
+  margin-left: auto;
+  flex: none;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.cmd-empty {
+  padding: 24px 14px 28px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.cmd-foot {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.cmd-foot span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cmd-foot kbd {
+  min-width: 20px;
+  height: 20px;
+  font-size: 9px;
+}
+
+.cmd-foot-brand {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.08em;
+}
+
+@media (max-width: 1120px) {
+  .cmd-open {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-color: transparent;
+    border-radius: 13px;
+    background: transparent;
+  }
+
+  .cmd-open-key {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .cmd-dialog {
+    --cmd-max: 82vh;
+    width: calc(100vw - 16px);
+    border-radius: 20px;
+  }
+
+  .cmd-head {
+    padding: 13px 12px 12px 14px;
+  }
+
+  .cmd-input {
+    font-size: 16px;
+  }
+
+  .cmd-results {
+    padding: 2px 6px 8px;
+  }
+
+  .cmd-item {
+    padding: 9px 10px;
+  }
+
+  .cmd-foot {
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    padding: 9px 12px;
+  }
+
+  .cmd-foot .cmd-foot-brand {
+    display: none;
+  }
+}
+
+@media (max-width: 430px) {
+  .deck-top {
+    gap: 8px;
+  }
+
+  .deck-top .mono-label {
+    font-size: 9px;
+    letter-spacing: 0.04em;
+  }
+
+  .deck-count {
+    margin-left: 3px;
+    font-size: 8.5px;
+    letter-spacing: 0;
+  }
+}

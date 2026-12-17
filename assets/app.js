@@ -915,6 +915,53 @@
     });
   }
 
+  function animateScoreValue(root, score) {
+    if (reducedMotion()) return;
+    const value = root.querySelector(".score-value");
+    if (!value) return;
+    const start = performance.now();
+    const duration = 900;
+    const tick = (now) => {
+      const progress = clamp((now - start) / duration, 0, 1);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      value.textContent = String(Math.round(score * eased));
+      if (progress < 1) requestAnimationFrame(tick);
+      else value.textContent = String(score);
+    };
+    value.textContent = "0";
+    requestAnimationFrame(tick);
+  }
+
+  function celebrateResult(root, score) {
+    if (reducedMotion() || score < 90) return;
+    const card = root.querySelector(".result-score-card");
+    if (!card) return;
+    const colors = ["var(--lime)", "var(--orange)", "var(--cyan)", "#f4f1e9"];
+    const count = score >= 100 ? 36 : 26;
+    const baseDelay = 650;
+    card.classList.add("is-celebrating");
+    const sparks = [];
+    for (let i = 0; i < count; i++) {
+      const spark = document.createElement("i");
+      spark.className = "score-spark";
+      spark.setAttribute("aria-hidden", "true");
+      const angle = (Math.PI * 2 * i) / count + ((i % 5) - 2) * 0.045;
+      const radius = 92 + (i % 4) * 34 + (score >= 100 ? 18 : 0);
+      spark.style.setProperty("--x", (Math.cos(angle) * radius).toFixed(1) + "px");
+      spark.style.setProperty("--y", (Math.sin(angle) * radius).toFixed(1) + "px");
+      spark.style.setProperty("--r", ((i * 73) % 360 - 180) + "deg");
+      spark.style.setProperty("--c", colors[i % colors.length]);
+      spark.style.setProperty("--delay", baseDelay + (i % 6) * 30 + "ms");
+      spark.style.setProperty("--dur", 760 + (i % 5) * 120 + "ms");
+      card.appendChild(spark);
+      sparks.push(spark);
+    }
+    setTimeout(() => {
+      card.classList.remove("is-celebrating");
+      sparks.forEach((spark) => spark.remove());
+    }, 2600);
+  }
+
   function weekChartHtml(days) {
     const max = Math.max(8, ...days.map((d) => d.count));
     return '<div class="week-chart">' + days.map((d) => {
@@ -1091,6 +1138,10 @@
                 '<span class="core-ring ring-a"></span>' +
                 '<span class="core-ring ring-b"></span>' +
                 '<span class="core-ring ring-c"></span>' +
+                '<svg class="core-type" viewBox="0 0 640 640" aria-hidden="true" focusable="false">' +
+                  '<defs><path id="core-type-path" d="M320,320 m-282,0 a282,282 0 1,1 564,0 a282,282 0 1,1 -564,0"></path></defs>' +
+                  '<text><textPath href="#core-type-path">KERNEL/OS · PROCESS · MEMORY · SCHEDULING · DEADLOCK · FILESYSTEM · I/O · INTERRUPT · VIRTUAL MEMORY · PAGE FAULT · CACHE · SYSCALL · KERNEL/OS · PROCESS · MEMORY · SCHEDULING · DEADLOCK · FILESYSTEM · I/O · INTERRUPT · VIRTUAL MEMORY · PAGE FAULT · CACHE · SYSCALL ·</textPath></text>' +
+                '</svg>' +
               '</div>' +
               '<div class="stage-slab" aria-hidden="true"></div>' +
               '<div class="stage-orbit" aria-hidden="true"></div>' +
@@ -1600,7 +1651,7 @@
           '<p class="result-sub">' + esc(grade.copy) + ' 本场「' + esc(s.title) + '」共 ' + r.total + ' 题，用时 ' + chartTime(r.elapsedSec) + '。</p>' +
         '</div>' +
         '<div class="result-score-card">' +
-          '<div class="result-ring" style="--ring:' + r.score + '">' + ringSvg(r.score) + '<div class="result-ring-text"><strong>' + r.score + '<small>%</small></strong><span>SCORE</span></div></div>' +
+          '<div class="result-ring" style="--ring:' + r.score + '">' + ringSvg(r.score) + '<div class="result-ring-text"><strong aria-label="' + r.score + '%"><span class="score-value">' + r.score + '</span><small>%</small></strong><span>SCORE</span></div></div>' +
           '<span class="result-grade ' + (r.correct / Math.max(1, r.total) >= 0.75 ? "lime" : "") + '">' + grade.label + '</span>' +
         '</div>' +
       '</div>' +
@@ -1632,6 +1683,8 @@
         '</aside>' +
       '</div>' +
     '</div>';
+    animateScoreValue(app, r.score);
+    celebrateResult(app, r.score);
     scrollToTopInstant();
   }
 
@@ -2469,6 +2522,10 @@
     return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   }
 
+  function finePointer() {
+    return !!(window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches);
+  }
+
   function updatePageProgress() {
     if (!pageProgressFill) return;
     const max = document.documentElement.scrollHeight - window.innerHeight;
@@ -2490,7 +2547,7 @@
   function setupHeroMotion() {
     const hero = app.querySelector(".hero");
     if (!hero || reducedMotion()) return;
-    if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+    if (!finePointer()) return;
 
     const glow = hero.querySelector(".hero-glow");
     if (glow) {
@@ -2561,6 +2618,33 @@
     stage.style.transform = "translate3d(0," + (progress * 8).toFixed(2) + "px,0) scale(" + (1 - progress * 0.012).toFixed(4) + ")";
   }
 
+  function setupMagneticButtons() {
+    if (reducedMotion() || !finePointer()) return;
+    app.querySelectorAll(".hero-actions .btn, .cta-band .btn").forEach((btn) => {
+      btn.classList.add("magnetic-cta");
+      let frame = 0;
+      let tx = 0;
+      let ty = 0;
+      const apply = () => {
+        frame = 0;
+        btn.style.translate = tx.toFixed(2) + "px " + ty.toFixed(2) + "px";
+      };
+      btn.addEventListener("pointermove", (e) => {
+        const rect = btn.getBoundingClientRect();
+        tx = clamp((e.clientX - (rect.left + rect.width / 2)) / rect.width, -0.5, 0.5) * 12;
+        ty = clamp((e.clientY - (rect.top + rect.height / 2)) / rect.height, -0.5, 0.5) * 8;
+        if (!frame) frame = requestAnimationFrame(apply);
+      });
+      btn.addEventListener("pointerleave", () => {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        btn.style.translate = "0px 0px";
+      });
+    });
+  }
+
   function setupHomeReveals() {
     if (revealObserver) {
       revealObserver.disconnect();
@@ -2593,6 +2677,7 @@
     }
     if (route === "home") {
       setupHeroMotion();
+      setupMagneticButtons();
       setupHomeReveals();
     }
     updateHeroParallax();

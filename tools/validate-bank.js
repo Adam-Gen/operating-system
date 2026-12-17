@@ -10,6 +10,7 @@ vm.runInContext(fs.readFileSync(path.join(root, "data", "chapters.js"), "utf8"),
 for (let i = 1; i <= 8; i++) {
   vm.runInContext("var OS_BANK = window.OS_BANK;\n" + fs.readFileSync(path.join(root, "data", "ch" + i + ".js"), "utf8"), ctx);
 }
+vm.runInContext("var OS_BANK = window.OS_BANK;\n" + fs.readFileSync(path.join(root, "data", "homework.js"), "utf8"), ctx);
 
 const bank = ctx.window.OS_BANK;
 const questions = bank.questions;
@@ -18,17 +19,35 @@ const ids = new Set();
 for (const q of questions) {
   if (ids.has(q.id)) errors.push("duplicate id: " + q.id);
   ids.add(q.id);
-  for (const key of ["id", "ch", "topic", "type", "diff", "q", "opts", "a", "exp", "src"]) {
+  for (const key of ["id", "ch", "topic", "type", "diff", "q", "exp", "src"]) {
     if (q[key] === undefined) errors.push(q.id + ": missing " + key);
   }
-  if (!Array.isArray(q.opts) || q.opts.length < 2) errors.push(q.id + ": opts");
-  if (!Array.isArray(q.a) || !q.a.length) errors.push(q.id + ": a");
-  for (const answer of q.a || []) {
-    if (answer < 0 || answer >= q.opts.length) errors.push(q.id + ": answer out of range");
+  if (!["single", "multi", "judge", "fill", "sort"].includes(q.type)) errors.push(q.id + ": unknown type");
+  if (q.ch < 1 || q.ch > 8) errors.push(q.id + ": bad chapter");
+  if (q.diff < 1 || q.diff > 3) errors.push(q.id + ": bad difficulty");
+  if (!Array.isArray(q.opts)) errors.push(q.id + ": opts");
+  if (q.type === "fill") {
+    if (!Array.isArray(q.blanks) || !q.blanks.length) errors.push(q.id + ": blanks");
+    for (const accepted of q.blanks || []) {
+      if (!Array.isArray(accepted) || !accepted.length || accepted.some((x) => !String(x).trim())) errors.push(q.id + ": bad blank answer");
+    }
+  } else if (q.type === "sort") {
+    if (!Array.isArray(q.opts) || q.opts.length < 2) errors.push(q.id + ": opts");
+    if (!Array.isArray(q.a) || q.a.length !== q.opts.length) errors.push(q.id + ": sort answer length");
+    if (new Set(q.a || []).size !== (q.a || []).length) errors.push(q.id + ": sort answer duplicates");
+    for (const answer of q.a || []) {
+      if (answer < 0 || answer >= q.opts.length) errors.push(q.id + ": answer out of range");
+    }
+  } else {
+    if (!Array.isArray(q.opts) || q.opts.length < 2) errors.push(q.id + ": opts");
+    if (!Array.isArray(q.a) || !q.a.length) errors.push(q.id + ": a");
+    for (const answer of q.a || []) {
+      if (answer < 0 || answer >= q.opts.length) errors.push(q.id + ": answer out of range");
+    }
+    if (q.type === "single" && q.a.length !== 1) errors.push(q.id + ": single must have one answer");
+    if (q.type === "multi" && q.a.length < 2) errors.push(q.id + ": multi must have at least two answers");
+    if (q.type === "judge" && (q.opts.length !== 2 || q.a.length !== 1)) errors.push(q.id + ": judge format");
   }
-  if (q.type === "single" && q.a.length !== 1) errors.push(q.id + ": single must have one answer");
-  if (q.type === "multi" && q.a.length < 2) errors.push(q.id + ": multi must have at least two answers");
-  if (q.type === "judge" && (q.opts.length !== 2 || q.a.length !== 1)) errors.push(q.id + ": judge format");
 }
 
 const byCh = {};

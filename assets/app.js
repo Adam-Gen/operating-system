@@ -3,12 +3,12 @@
 
   const BANK = window.OS_BANK;
   if (!BANK || !Array.isArray(BANK.questions) || !BANK.questions.length) {
-    document.getElementById("app").innerHTML = '<div class="wrap" style="padding:80px 0"><h1>题库加载失败</h1><p>请确认 data/ch1.js 至 data/ch8.js 与 index.html 位于同一目录。</p></div>';
+    document.getElementById("app").innerHTML = '<div class="wrap" style="padding:80px 0"><h1>题库加载失败</h1><p>请确认 data/ch1.js 至 data/ch8.js、data/homework.js 与 index.html 位于同一目录。</p></div>';
     return;
   }
 
   const CHAPTERS = BANK.chapters;
-  const RAW = BANK.questions;
+  const RAW = BANK.questions.sort((a, b) => a.ch - b.ch);
   const BY_ID = new Map(RAW.map((q) => [q.id, q]));
   const BY_CH = Array.from({ length: CHAPTERS.length + 1 }, () => []);
   RAW.forEach((q) => BY_CH[q.ch].push(q));
@@ -17,9 +17,9 @@
   const DAY = 86400000;
   const INTERVALS = [0, 1, 3, 7, 14, 30];
   const PAGE_SIZE = 10;
-  const TYPE_NAME = { single: "单选", multi: "多选", judge: "判断" };
+  const TYPE_NAME = { single: "单选", multi: "多选", judge: "判断", fill: "填空", sort: "排序" };
   const DIFF_NAME = { 1: "基础", 2: "进阶", 3: "挑战" };
-  const LETTERS = ["A", "B", "C", "D", "E", "F"];
+  const LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];
 
   const app = document.getElementById("app");
   const siteHeader = document.getElementById("site-header");
@@ -89,6 +89,8 @@
   function typeTagClass(type) {
     if (type === "multi") return "blue";
     if (type === "judge") return "green";
+    if (type === "fill") return "orange";
+    if (type === "sort") return "blue";
     return "";
   }
 
@@ -149,17 +151,90 @@
      ------------------------------------------------------------------------ */
   function prepareQuestion(raw, salt) {
     const idx = raw.opts.map((_, i) => i);
-    const order = raw.type === "judge" ? idx : shuffleWith(idx, mulberry32(hashString(raw.id + "|" + salt)));
-    const reverse = new Map(order.map((orig, disp) => [orig, disp]));
+    let order;
+    let answer;
+    if (raw.type === "fill") {
+      order = idx;
+      answer = [];
+    } else if (raw.type === "sort") {
+      order = shuffleWith(idx, mulberry32(hashString(raw.id + "|" + salt)));
+      const reverse = new Map(order.map((orig, disp) => [orig, disp]));
+      answer = raw.a.map((orig) => reverse.get(orig));
+    } else {
+      order = raw.type === "judge" ? idx : shuffleWith(idx, mulberry32(hashString(raw.id + "|" + salt)));
+      const reverse = new Map(order.map((orig, disp) => [orig, disp]));
+      answer = raw.a.map((orig) => reverse.get(orig)).sort((a, b) => a - b);
+    }
     const opts = order.map((orig) => raw.opts[orig]);
-    const answer = raw.a.map((orig) => reverse.get(orig)).sort((a, b) => a - b);
     return Object.assign({}, raw, { order: order, opts: opts, answer: answer });
   }
 
   function normalizeSelection(sel, q) {
+    if (q.type === "fill") {
+      const incoming = Array.isArray(sel) ? sel : [];
+      return Array.from({ length: q.blanks.length }, (_, i) => String(incoming[i] == null ? "" : incoming[i]).trim());
+    }
+    if (q.type === "sort") {
+      return Array.from(new Set((sel || []).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n < q.opts.length)));
+    }
     const arr = Array.from(new Set((sel || []).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n < q.opts.length)));
     arr.sort((a, b) => a - b);
     return q.type === "multi" ? arr : arr.slice(0, 1);
+  }
+
+  function isChoiceType(q) {
+    return q.type === "single" || q.type === "multi" || q.type === "judge";
+  }
+
+  function normalizeText(value) {
+    return String(value == null ? "" : value)
+      .trim()
+      .replace(/\s+/g, "")
+      .replace(/，/g, ",")
+      .replace(/。/g, ".")
+      .replace(/％/g, "%")
+      .toLowerCase();
+  }
+
+  function isAnswered(q, answer) {
+    const sel = normalizeSelection(answer, q);
+    if (q.type === "fill") return sel.some((v) => String(v).trim() !== "");
+    return sel.length > 0;
+  }
+
+  function isCorrectAnswer(q, answer) {
+    const sel = normalizeSelection(answer, q);
+    if (q.type === "fill") {
+      if (sel.length !== q.blanks.length) return false;
+      return q.blanks.every((accepted, i) => accepted.some((a) => normalizeText(a) === normalizeText(sel[i])));
+    }
+    if (q.type === "sort") {
+      return sel.length === q.answer.length && sel.every((v, i) => v === q.answer[i]);
+    }
+    return sel.length > 0 && sameSet(sel, q.answer);
+  }
+
+  function fillValuesText(q, values) {
+    const arr = Array.isArray(values) ? values : [];
+    if (!arr.some((v) => String(v || "").trim())) return "未作答";
+    if (q.blanks.length === 1) return String(arr[0] || "").trim() || "未作答";
+    return arr.map((v, i) => (i + 1) + "." + (String(v || "").trim() || "—")).join("；");
+  }
+
+  function correctAnswerLabel(q) {
+    if (q.type === "fill") {
+      const values = q.blanks.map((b) => (b && b[0]) || "");
+      if (values.every((v) => v && v.length === 1)) return values.join(" ");
+      return values.join("；");
+    }
+    if (q.type === "sort") return q.answer.map((i) => LETTERS[i] || "?").join(" → ");
+    if (q.type === "judge") return q.opts[q.answer[0]] || "";
+    return letterList(q.answer);
+  }
+
+  function correctAnswerText(q) {
+    if (q.type === "fill") return fillValuesText(q, q.blanks.map((b) => (b && b[0]) || ""));
+    return answerText(q, q.answer);
   }
 
   function sameSet(a, b) {
@@ -182,6 +257,11 @@
   }
 
   function answerText(q, indexes) {
+    if (q.type === "fill") return fillValuesText(q, normalizeSelection(indexes, q));
+    if (q.type === "sort") {
+      const seq = normalizeSelection(indexes, q);
+      return seq.length ? seq.map((i) => LETTERS[i] || "?").join(" → ") : "未作答";
+    }
     const list = indexes || [];
     if (!list.length) return "未作答";
     if (q.type === "judge") return list.map((i) => q.opts[i] || "").join("、");
@@ -189,10 +269,28 @@
   }
 
   function rawAnswerText(raw, originalIndexes) {
+    if (raw.type === "fill") return fillValuesText(raw, originalIndexes || []);
+    if (raw.type === "sort") {
+      const seq = originalIndexes || [];
+      return seq.length ? seq.map((i) => LETTERS[i] || "?").join(" → ") : "未作答";
+    }
     const list = originalIndexes || [];
     if (!list.length) return "未作答";
     if (raw.type === "judge") return list.map((i) => raw.opts[i] || "").join("、");
     return list.map((i) => (LETTERS[i] || "?") + ". " + (raw.opts[i] || "")).join("；");
+  }
+
+  function rawCorrectText(raw) {
+    if (raw.type === "fill") return fillValuesText(raw, raw.blanks.map((b) => (b && b[0]) || ""));
+    if (raw.type === "sort") return raw.a.map((i) => LETTERS[i] || "?").join(" → ");
+    return rawAnswerText(raw, raw.a);
+  }
+
+  function contextOptionsMarkup(q) {
+    if (q.type !== "sort" && !(q.type === "fill" && q.opts.length)) return "";
+    return '<ul class="context-options">' + q.opts.map((opt, i) =>
+      '<li><b>' + LETTERS[i] + '</b><span>' + esc(opt) + '</span></li>'
+    ).join("") + '</ul>';
   }
 
   /* ------------------------------------------------------------------------
@@ -518,8 +616,11 @@
      ------------------------------------------------------------------------ */
   function recordAnswer(q, selectedDisplay, meta) {
     const picked = normalizeSelection(selectedDisplay, q);
-    const correct = picked.length > 0 && sameSet(picked, q.answer);
-    const original = picked.map((i) => q.order[i]).sort((a, b) => a - b);
+    const correct = isCorrectAnswer(q, picked);
+    let original;
+    if (q.type === "fill") original = picked.slice();
+    else if (q.type === "sort") original = picked.map((i) => q.order[i]);
+    else original = picked.map((i) => q.order[i]).sort((a, b) => a - b);
     const now = Date.now();
     const prev = state.srs[q.id] || { level: 0, seen: 0, correct: 0, wrong: 0, due: 0, last: 0 };
     const level = correct ? Math.min(5, (prev.level || 0) + 1) : 0;
@@ -601,12 +702,12 @@
     if (!s.immediate) {
       s.questions.forEach((q) => {
         const sel = s.selections[q.id];
-        if (sel && sel.length) s.answers[q.id] = normalizeSelection(sel, q);
+        if (isAnswered(q, sel)) s.answers[q.id] = normalizeSelection(sel, q);
       });
     }
     s.questions.forEach((q) => {
       const ans = s.answers[q.id];
-      if (ans && ans.length && !s.recorded[q.id]) {
+      if (isAnswered(q, ans) && !s.recorded[q.id]) {
         recordAnswer(q, ans, { mode: s.mode });
         s.recorded[q.id] = true;
       }
@@ -616,8 +717,8 @@
     const byChapter = {};
     s.questions.forEach((q) => {
       const ans = s.answers[q.id];
-      const has = !!(ans && ans.length);
-      const ok = has && sameSet(normalizeSelection(ans, q), q.answer);
+      const has = isAnswered(q, ans);
+      const ok = has && isCorrectAnswer(q, ans);
       if (!byChapter[q.ch]) byChapter[q.ch] = { total: 0, correct: 0, answered: 0 };
       byChapter[q.ch].total += 1;
       if (has) {
@@ -680,8 +781,8 @@
     const q = currentQuestion(s);
     if (s.submitted[q.id]) return;
     const sel = normalizeSelection(s.selections[q.id], q);
-    if (!sel.length) {
-      toast("先选择一个答案，再提交。");
+    if (!isAnswered(q, sel)) {
+      toast(q.type === "fill" ? "先填写至少一个空，再提交。" : q.type === "sort" ? "先按顺序点击步骤，再提交。" : "先选择一个答案，再提交。");
       return;
     }
     s.answers[q.id] = sel;
@@ -851,9 +952,7 @@
   function buildHomePlan(o, due, mistakeCount, current) {
     if (current) {
       const answered = current.questions.filter((q) => {
-        const a = current.answers[q.id];
-        const sel = current.selections[q.id];
-        return (a && a.length) || (sel && sel.length);
+        return isAnswered(q, current.answers[q.id] || current.selections[q.id]);
       }).length;
       return {
         title: "上次的练习，还差一点。",
@@ -951,12 +1050,12 @@
             '<span class="hero-line reveal" style="--d:50ms">把操作系统，</span>' +
             '<span class="hero-line reveal" style="--d:100ms">刷成<span class="mark">肌肉记忆</span></span>' +
           '</h1>' +
-          '<p class="hero-lede reveal" style="--d:170ms">从 <strong>22 份课堂课件</strong>里整理出 <strong>' + RAW.length + ' 道题</strong>。每道题都有解析、课件出处和复习节奏，让练习不再是“做过就忘”。</p>' +
+          '<p class="hero-lede reveal" style="--d:170ms">从 <strong>22 份课堂课件和 4 套学习通作业</strong>里整理出 <strong>' + RAW.length + ' 道题</strong>。每道题都有解析、出处和复习节奏，让练习不再是“做过就忘”。</p>' +
           '<div class="hero-actions reveal" style="--d:230ms">' + heroPrimary + '</div>' +
           '<div class="hero-meta reveal" style="--d:290ms">' +
             '<span><strong>' + RAW.length + '</strong>道精选题</span>' +
             '<span><strong>8</strong>章全覆盖</span>' +
-            '<span><strong>22</strong>份课件出处</span>' +
+            '<span><strong>4</strong>套学习通作业</span>' +
           '</div>' +
         '</div>' +
         '<div class="hero-stage">' +
@@ -964,7 +1063,7 @@
             '<div class="stage-slab" aria-hidden="true"></div>' +
             '<div class="stage-orbit" aria-hidden="true"></div>' +
             '<div class="stage-sticker" aria-hidden="true">2026<br>FINAL<br>SPRINT</div>' +
-            '<div class="stage-note" aria-hidden="true"><i></i>22 份课件 · 100% 对齐</div>' +
+            '<div class="stage-note" aria-hidden="true"><i></i>' + RAW.length + ' 道题 · 100% 对齐</div>' +
             '<div class="deck-wrap" id="demo-deck">' +
               '<div class="deck-card back-2" aria-hidden="true"></div>' +
               '<div class="deck-card back-1" aria-hidden="true"></div>' +
@@ -1080,14 +1179,70 @@
     '</div>';
   }
 
+  function fillMarkup(q, selected, submitted) {
+    const cols = q.blanks.length >= 8 ? 4 : q.blanks.length > 1 ? 2 : 1;
+    const shared = q.opts.length > 0;
+    const numeric = !shared && q.blanks.every((b) => b.some((a) => /^[\d.]+$/.test(normalizeText(a))));
+    const fields = q.blanks.map((accepted, i) => {
+      const value = selected[i] || "";
+      let cls = "fill-field";
+      let result = "";
+      if (submitted) {
+        const ok = accepted.some((a) => normalizeText(a) === normalizeText(value));
+        cls += ok ? " is-correct" : " is-wrong";
+        result = '<span class="fill-result">' + icon(ok ? "check" : "x") + '</span>';
+      }
+      const label = q.blanks.length > 1 ? "空缺 " + (i + 1) : "答案";
+      if (shared) {
+        const opts = q.opts.map((opt, j) =>
+          '<option value="' + LETTERS[j] + '"' + (normalizeText(value) === normalizeText(LETTERS[j]) ? " selected" : "") + '>' + LETTERS[j] + " · " + esc(opt) + '</option>'
+        ).join("");
+        return '<label class="' + cls + '"><span class="fill-label">' + label + '</span><span class="fill-control">' +
+          '<select class="fill-blank" data-blank="' + i + '" aria-label="' + esc(label) + '"' + (submitted ? " disabled" : "") + '><option value="">选择</option>' + opts + '</select>' + result +
+          '</span></label>';
+      }
+      return '<label class="' + cls + '"><span class="fill-label">' + label + '</span><span class="fill-control">' +
+        '<input class="fill-blank" data-blank="' + i + '" type="text" value="' + esc(value) + '"' + (numeric ? ' inputmode="decimal"' : "") +
+        ' autocomplete="off" aria-label="' + esc(label) + '"' + (submitted ? " disabled" : "") + '>' + result +
+        '</span></label>';
+    }).join("");
+    const bankHtml = shared
+      ? '<div class="fill-bank" aria-label="共用备选答案">' + q.opts.map((opt, j) =>
+          '<span><b>' + LETTERS[j] + '</b>' + esc(opt) + '</span>'
+        ).join("") + '</div>'
+      : "";
+    return bankHtml +
+      '<div class="fill-grid' + (q.blanks.length === 1 ? " is-single" : "") + '" style="--fill-cols:' + cols + '">' + fields + '</div>' +
+      (shared ? '<p class="fill-hint">从 A–' + LETTERS[q.opts.length - 1] + ' 中选择每个空缺对应的操作，注意互斥与同步信号量的先后顺序。</p>' : "");
+  }
+
+  function sortMarkup(q, selected, submitted) {
+    const order = normalizeSelection(selected, q);
+    const buttons = q.opts.map((opt, i) => {
+      const pos = order.indexOf(i);
+      let cls = "sort-option";
+      if (pos >= 0) cls += " is-selected";
+      if (submitted && pos >= 0) cls += pos === q.answer.indexOf(i) ? " is-correct" : " is-wrong";
+      return '<button class="' + cls + '" type="button" data-action="sort-pick" data-index="' + i + '" aria-pressed="' + (pos >= 0 ? "true" : "false") + '"' + (submitted ? " disabled" : "") + '>' +
+        '<span class="sort-key">' + LETTERS[i] + '</span><span class="sort-text">' + esc(opt) + '</span>' +
+        '<span class="sort-rank">' + (pos >= 0 ? pos + 1 : "") + '</span></button>';
+    }).join("");
+    const sequence = order.length ? order.map((i) => LETTERS[i]).join(" → ") : "尚未选择";
+    return '<div class="sort-wrap">' +
+      '<div class="sort-list" role="group" aria-label="按正确顺序依次点击步骤">' + buttons + '</div>' +
+      '<div class="sort-order"><span class="mono-label">当前顺序</span><strong>' + sequence + '</strong></div>' +
+      (submitted ? "" : '<p class="fill-hint">按正确顺序依次点击步骤；再次点击已选步骤可取消。</p>') +
+    '</div>';
+  }
+
   function navDotClass(s, q, i) {
     let cls = "nav-dot";
     if (i === s.index) cls += " is-current";
     if (s.immediate) {
-      if (s.submitted[q.id]) cls += sameSet(s.answers[q.id] || [], q.answer) ? " is-correct" : " is-wrong";
+      if (s.submitted[q.id]) cls += isCorrectAnswer(q, s.answers[q.id] || []) ? " is-correct" : " is-wrong";
     } else {
       const sel = s.selections[q.id];
-      if (sel && sel.length) cls += " is-answered";
+      if (isAnswered(q, sel)) cls += " is-answered";
     }
     return cls;
   }
@@ -1100,7 +1255,7 @@
           action: "submit-answer",
           label: "提交答案",
           icon: "check",
-          disabled: !sel.length
+          disabled: !isAnswered(q, sel)
         };
       }
       if (last) {
@@ -1120,7 +1275,7 @@
   function practiceSideStats(s) {
     if (s.immediate) {
       const submitted = s.questions.filter((q) => s.submitted[q.id]);
-      const right = submitted.filter((q) => sameSet(s.answers[q.id] || [], q.answer)).length;
+      const right = submitted.filter((q) => isCorrectAnswer(q, s.answers[q.id] || [])).length;
       const wrong = submitted.length - right;
       return {
         rows: [
@@ -1131,7 +1286,7 @@
         ]
       };
     }
-    const answered = s.questions.filter((q) => s.selections[q.id] && s.selections[q.id].length).length;
+    const answered = s.questions.filter((q) => isAnswered(q, s.selections[q.id])).length;
     return {
       rows: [
         ["已作答", answered + " / " + s.questions.length],
@@ -1161,14 +1316,15 @@
     const ch = CH_MAP.get(q.ch);
     const submitted = !!s.submitted[q.id];
     const selected = normalizeSelection(selectedFor(s, q), q);
-    const correct = submitted && sameSet(selected, q.answer);
+    const correct = submitted && isCorrectAnswer(q, selected);
     const primary = practicePrimary(s, q, submitted, selected);
     const bookmark = state.bookmarks.includes(q.id);
     const sideStats = practiceSideStats(s);
     const last = s.index >= total - 1;
-    const answerLabel = q.type === "judge" ? (q.opts[q.answer[0]] || "") : letterList(q.answer);
+    const answerLabel = correctAnswerLabel(q);
     const questionType = TYPE_NAME[q.type] || "单选";
     const group = q.type === "multi" ? "多选（选出所有正确项）" : questionType;
+    const answerArea = q.type === "fill" ? fillMarkup(q, selected, submitted) : q.type === "sort" ? sortMarkup(q, selected, submitted) : optionsMarkup(s, q, selected, submitted);
     const explanation = submitted
       ? '<section class="explanation ' + (correct ? "is-correct" : "is-wrong") + '" id="explanation" aria-live="polite">' +
           '<div class="explanation-head">' +
@@ -1186,8 +1342,8 @@
 
     const navDots = s.questions.map((qq, i) => {
       let label = "第 " + (i + 1) + " 题";
-      if (s.immediate && s.submitted[qq.id]) label += sameSet(s.answers[qq.id] || [], qq.answer) ? "，正确" : "，错误";
-      else if (!s.immediate && s.selections[qq.id] && s.selections[qq.id].length) label += "，已作答";
+      if (s.immediate && s.submitted[qq.id]) label += isCorrectAnswer(qq, s.answers[qq.id] || []) ? "，正确" : "，错误";
+      else if (!s.immediate && isAnswered(qq, s.selections[qq.id])) label += "，已作答";
       else label += "，未作答";
       if (i === s.index) label += "，当前题";
       return '<button class="' + navDotClass(s, qq, i) + '" type="button" data-action="goto-question" data-index="' + i + '"' + (i === s.index ? ' aria-current="step"' : "") + ' aria-label="' + esc(label) + '">' + (i + 1) + '</button>';
@@ -1197,9 +1353,18 @@
       ? '<div class="legend"><span><i></i>未作答</span><span><i class="lg-correct"></i>答对</span><span><i class="lg-wrong"></i>答错</span></div>'
       : '<div class="legend"><span><i></i>未作答</span><span><i class="lg-answered"></i>已作答</span></div>';
 
-    const tip = s.immediate
-      ? '<div class="side-tip">' + icon("keyboard") + '<div><span class="tip-k"><kbd>1</kbd>–<kbd>4</kbd> 选择</span><span class="tip-k"><kbd>Enter</kbd> 提交 / 下一题</span><span class="tip-k"><kbd>←</kbd><kbd>→</kbd> 切题</span><span class="tip-k"><kbd>B</kbd> 收藏</span></div></div>'
-      : '<div class="side-tip">' + icon("info") + '<div>考试模式不会即时显示答案。交卷后统一判分，未作答按错误计入总分。</div></div>';
+    const tip = isChoiceType(q)
+      ? (s.immediate
+        ? '<div class="side-tip">' + icon("keyboard") + '<div><span class="tip-k"><kbd>1</kbd>–<kbd>4</kbd> 选择</span><span class="tip-k"><kbd>Enter</kbd> 提交 / 下一题</span><span class="tip-k"><kbd>←</kbd><kbd>→</kbd> 切题</span><span class="tip-k"><kbd>B</kbd> 收藏</span></div></div>'
+        : '<div class="side-tip">' + icon("info") + '<div>考试模式不会即时显示答案。交卷后统一判分，未作答按错误计入总分。</div></div>')
+      : (s.immediate
+        ? '<div class="side-tip">' + icon("keyboard") + '<div>' + (q.type === "fill" ? "逐空填写后提交，提交后会逐空显示对错。" : "按正确顺序依次点击步骤，再次点击可取消。") + '</div></div>'
+        : '<div class="side-tip">' + icon("info") + '<div>考试模式不会即时显示答案。交卷后统一判分，未作答按错误计入总分。</div></div>');
+
+    const keyHints = isChoiceType(q)
+      ? '<span><kbd>Enter</kbd> ' + (s.immediate && submitted ? "下一题" : s.immediate ? "提交" : "下一题") + '</span><span><kbd>1</kbd>–<kbd>4</kbd> 选择</span><span><kbd>B</kbd> 收藏</span>'
+      : '<span><kbd>Enter</kbd> ' + (s.immediate && submitted ? "下一题" : s.immediate ? "提交" : "下一题") + '</span><span><kbd>B</kbd> 收藏</span>';
+    const answeredCount = s.immediate ? Object.keys(s.submitted).length : s.questions.filter((qq) => isAnswered(qq, s.selections[qq.id])).length;
 
     app.innerHTML = '<div class="view practice-view">' +
       '<div class="practice-top">' +
@@ -1224,13 +1389,13 @@
             '<span class="tag">' + esc(q.topic) + '</span>' +
             '<button class="icon-btn q-bookmark ' + (bookmark ? "is-active" : "") + '" type="button" data-action="toggle-bookmark" data-qid="' + esc(q.id) + '" aria-label="' + (bookmark ? "取消收藏这道题" : "收藏这道题") + '" aria-pressed="' + (bookmark ? "true" : "false") + '">' + icon("bookmark") + '</button>' +
           '</div>' +
-          '<h1 class="q-text" id="question-title" tabindex="-1">' + esc(q.q) + '</h1>' +
-          optionsMarkup(s, q, selected, submitted) +
+          '<h1 class="q-text' + (isChoiceType(q) ? "" : " q-text-long") + '" id="question-title" tabindex="-1">' + esc(q.q) + '</h1>' +
+          answerArea +
           explanation +
           '<div class="question-actions">' +
             '<div class="question-actions-left">' +
               '<button class="btn btn-ghost btn-sm" type="button" data-action="prev-question"' + (s.index === 0 ? " disabled" : "") + '>' + icon("chevron-left") + '上一题</button>' +
-              '<div class="key-hints"><span><kbd>Enter</kbd> ' + (s.immediate && submitted ? "下一题" : s.immediate ? "提交" : "下一题") + '</span><span><kbd>1</kbd>–<kbd>4</kbd> 选择</span><span><kbd>B</kbd> 收藏</span></div>' +
+              '<div class="key-hints">' + keyHints + '</div>' +
             '</div>' +
             '<div class="question-actions-right">' +
               '<button class="btn btn-primary" type="button" data-action="' + primary.action + '"' + (primary.disabled ? " disabled" : "") + '>' + esc(primary.label) + icon(primary.icon) + '</button>' +
@@ -1239,7 +1404,7 @@
         '</article>' +
         '<aside class="practice-side">' +
           '<div class="side-card">' +
-            '<div class="side-card-head"><h3>题目导航</h3><span class="mono-label" id="nav-progress-text">' + (s.immediate ? Object.keys(s.submitted).length : Object.keys(s.selections).filter((id) => (s.selections[id] || []).length).length) + ' / ' + total + '</span></div>' +
+            '<div class="side-card-head"><h3>题目导航</h3><span class="mono-label" id="nav-progress-text">' + answeredCount + ' / ' + total + '</span></div>' +
             '<div class="nav-grid">' + navDots + '</div>' +
             legend +
           '</div>' +
@@ -1266,25 +1431,39 @@
     const s = state.current;
     if (!s) return;
     const sel = normalizeSelection(s.selections[q.id], q);
-    const labels = Array.from(app.querySelectorAll(".options .option"));
-    labels.forEach((label) => {
-      const i = Number(label.dataset.option);
-      const on = sel.includes(i);
-      label.classList.toggle("is-selected", on);
-      const input = label.querySelector("input");
-      if (input) input.checked = on;
-    });
+    if (isChoiceType(q)) {
+      const labels = Array.from(app.querySelectorAll(".options .option"));
+      labels.forEach((label) => {
+        const i = Number(label.dataset.option);
+        const on = sel.includes(i);
+        label.classList.toggle("is-selected", on);
+        const input = label.querySelector("input");
+        if (input) input.checked = on;
+      });
+    } else if (q.type === "sort") {
+      Array.from(app.querySelectorAll(".sort-option")).forEach((btn) => {
+        const i = Number(btn.dataset.index);
+        const pos = sel.indexOf(i);
+        btn.classList.toggle("is-selected", pos >= 0);
+        btn.setAttribute("aria-pressed", pos >= 0 ? "true" : "false");
+        const rank = btn.querySelector(".sort-rank");
+        if (rank) rank.textContent = pos >= 0 ? String(pos + 1) : "";
+      });
+      const orderText = app.querySelector(".sort-order strong");
+      if (orderText) orderText.textContent = sel.length ? sel.map((i) => LETTERS[i]).join(" → ") : "尚未选择";
+    }
+    const answered = isAnswered(q, sel);
     const submit = app.querySelector('[data-action="submit-answer"]');
-    if (submit) submit.disabled = !sel.length;
+    if (submit) submit.disabled = !answered;
     if (!s.immediate) {
       const nav = app.querySelector('.nav-dot[data-index="' + s.index + '"]');
       if (nav) {
         nav.classList.remove("is-current", "is-answered");
         nav.classList.add("is-current");
-        if (sel.length) nav.classList.add("is-answered");
-        nav.setAttribute("aria-label", "第 " + (s.index + 1) + " 题，" + (sel.length ? "已作答" : "未作答") + "，当前题");
+        if (answered) nav.classList.add("is-answered");
+        nav.setAttribute("aria-label", "第 " + (s.index + 1) + " 题，" + (answered ? "已作答" : "未作答") + "，当前题");
       }
-      const count = s.questions.filter((qq) => (s.selections[qq.id] || []).length).length;
+      const count = s.questions.filter((qq) => isAnswered(qq, s.selections[qq.id])).length;
       const navText = document.getElementById("nav-progress-text");
       if (navText) navText.textContent = count + " / " + s.questions.length;
       const sideAnswered = document.getElementById("side-answered");
@@ -1296,6 +1475,7 @@
     const s = liveCurrent();
     if (!s) return;
     const q = currentQuestion(s);
+    if (!isChoiceType(q)) return;
     if (s.submitted[q.id] || index < 0 || index >= q.opts.length) return;
     const cur = normalizeSelection(s.selections[q.id], q);
     if (q.type === "multi") {
@@ -1338,7 +1518,7 @@
     const grade = gradeFor(r.score);
     const wrongItems = s.questions.filter((q) => {
       const ans = s.answers[q.id];
-      return !(ans && ans.length) || !sameSet(normalizeSelection(ans, q), q.answer);
+      return !isAnswered(q, ans) || !isCorrectAnswer(q, ans);
     });
     if (r.score === 100) {
       grade.copy = "全对收官。这一套的知识点已经连成线，保持手感，去拿下一章。";
@@ -1356,7 +1536,7 @@
     const review = wrongItems.length
       ? wrongItems.map((q) => {
           const ans = normalizeSelection(s.answers[q.id] || [], q);
-          const hasAns = ans.length > 0;
+          const hasAns = isAnswered(q, ans);
           return '<article class="review-item ' + (hasAns ? "" : "is-unanswered") + '">' +
             '<div class="review-item-head">' +
               '<span class="tag">' + (CH_MAP.get(q.ch) || {}).short + '</span>' +
@@ -1365,9 +1545,10 @@
               (hasAns ? "" : '<span class="tag red">未作答</span>') +
             '</div>' +
             '<h3>' + esc(q.q) + '</h3>' +
+            contextOptionsMarkup(q) +
             '<div class="review-answer-row">' +
               '<span class="review-answer is-wrong">你的答案 · ' + esc(answerText(q, ans)) + '</span>' +
-              '<span class="review-answer is-correct">正确答案 · ' + esc(answerText(q, q.answer)) + '</span>' +
+              '<span class="review-answer is-correct">正确答案 · ' + esc(correctAnswerText(q)) + '</span>' +
             '</div>' +
             '<p class="review-exp">' + esc(q.exp) + '</p>' +
             '<p class="review-more mono">' + esc(q.src) + '</p>' +
@@ -1437,7 +1618,7 @@
       if (f.status === "wrong" && !state.mistakes[q.id]) return false;
       if (f.status === "bookmarked" && !state.bookmarks.includes(q.id)) return false;
       if (needle) {
-        const hay = [q.q, q.exp, q.topic, q.src, q.opts.join(" ")].join(" ").toLowerCase();
+        const hay = [q.q, q.exp, q.topic, q.src, q.opts.join(" "), (q.blanks || []).flat().join(" ")].join(" ").toLowerCase();
         if (!hay.includes(needle)) return false;
       }
       return true;
@@ -1537,13 +1718,14 @@
 
   function renderBank() {
     const f = ui.bank;
+    const hwCount = RAW.filter((q) => q.suite === "homework").length;
     app.innerHTML = '<div class="view page-view bank-view">' +
       '<div class="page-head">' +
-        '<div><p class="eyebrow"><span class="dot"></span>题库 / QUESTION BANK</p><h1>' + RAW.length + ' 道题，<br class="mobile-break"><em>全都有据可查</em>。</h1><p>按章节、题型、掌握状态筛选。每道题都附解析与课件出处，搜索支持题干、选项、知识点和出处。</p></div>' +
-        '<div class="page-head-aside"><button class="btn btn-outline btn-sm" type="button" data-action="open-setup">' + icon("sliders") + '按条件组卷</button></div>' +
+        '<div><p class="eyebrow"><span class="dot"></span>题库 / QUESTION BANK</p><h1>' + RAW.length + ' 道题，<br class="mobile-break"><em>全都有据可查</em>。</h1><p>按章节、题型、掌握状态筛选。每道题都附解析与出处（课件页码或学习通作业）；搜索支持题干、选项、知识点和出处，输入“学习通”可只看作业题。</p></div>' +
+        '<div class="page-head-aside"><button class="btn btn-soft btn-sm" type="button" data-action="bank-homework">' + icon("book-open") + '学习通作业 ' + hwCount + '</button><button class="btn btn-outline btn-sm" type="button" data-action="open-setup">' + icon("sliders") + '按条件组卷</button></div>' +
       '</div>' +
       '<div class="bank-tools">' +
-        '<label class="search-box"><span class="sr-only">搜索题目</span>' + icon("search") + '<input id="bank-search" type="search" placeholder="搜索题干、知识点或出处…" value="' + esc(f.search) + '" autocomplete="off"><kbd class="search-shortcut" aria-hidden="true">/</kbd></label>' +
+        '<label class="search-box"><span class="sr-only">搜索题目</span>' + icon("search") + '<input id="bank-search" type="search" placeholder="搜索题干、知识点、出处（如：学习通）…" value="' + esc(f.search) + '" autocomplete="off"><kbd class="search-shortcut" aria-hidden="true">/</kbd></label>' +
         '<label class="filter-field"><span>章节 / CHAPTER</span><select id="bank-ch" aria-label="按章节筛选">' +
           '<option value="all"' + (f.ch === "all" ? " selected" : "") + '>全部 8 章</option>' +
           CHAPTERS.map((c) => '<option value="' + c.id + '"' + (String(f.ch) === String(c.id) ? " selected" : "") + '>第 ' + c.id + ' 章 · ' + esc(c.short) + '</option>').join("") +
@@ -1553,6 +1735,8 @@
           '<option value="single"' + (f.type === "single" ? " selected" : "") + '>单选</option>' +
           '<option value="multi"' + (f.type === "multi" ? " selected" : "") + '>多选</option>' +
           '<option value="judge"' + (f.type === "judge" ? " selected" : "") + '>判断</option>' +
+          '<option value="fill"' + (f.type === "fill" ? " selected" : "") + '>填空</option>' +
+          '<option value="sort"' + (f.type === "sort" ? " selected" : "") + '>排序</option>' +
         '</select></label>' +
         '<label class="filter-field"><span>状态 / STATUS</span><select id="bank-status" aria-label="按学习状态筛选">' +
           '<option value="all"' + (f.status === "all" ? " selected" : "") + '>全部状态</option>' +
@@ -1589,7 +1773,11 @@
     const st = state.srs[q.id];
     const bookmarked = state.bookmarks.includes(q.id);
     const options = q.opts.map((opt, i) => '<div class="option is-static"><span class="opt-key">' + LETTERS[i] + '</span><span class="opt-text">' + esc(opt) + '</span></div>').join("");
-    const answerLabel = q.type === "judge" ? q.opts[q.answer[0]] : letterList(q.answer);
+    const hasOptions = q.type !== "fill" || q.opts.length > 0;
+    const optionsHtml = hasOptions
+      ? '<div class="detail-options">' + options + '</div>'
+      : '<p class="detail-hint">填空题，共 ' + q.blanks.length + ' 个空。</p>';
+    const answerLabel = correctAnswerLabel(q);
     openModal(
       '<div class="modal-panel modal-wide" role="dialog" aria-modal="true" aria-labelledby="detail-title">' +
         '<div class="modal-head">' +
@@ -1597,7 +1785,7 @@
           '<button class="icon-btn modal-close" type="button" data-action="close-modal" aria-label="关闭详情" data-autofocus>' + icon("x") + '</button>' +
         '</div>' +
         '<p class="detail-q">' + esc(q.q) + '</p>' +
-        '<div class="detail-options">' + options + '</div>' +
+        optionsHtml +
         '<div class="detail-answer" id="detail-answer" hidden>' +
           '<h3>正确答案 · ' + esc(answerLabel) + '</h3>' +
           '<p>' + esc(q.exp) + '</p>' +
@@ -1656,9 +1844,10 @@
           '<span class="mistake-date">' + shortDate(rec.ts || Date.now()) + '</span>' +
         '</div>' +
         '<p class="mistake-q">' + esc(q.q) + '</p>' +
+        contextOptionsMarkup(q) +
         '<div class="mistake-compare">' +
           '<div class="answer-box is-wrong"><span class="mono-label">你的答案</span><strong>' + esc(rawAnswerText(q, rec.wrong || [])) + '</strong></div>' +
-          '<div class="answer-box is-correct"><span class="mono-label">正确答案</span><strong>' + esc(rawAnswerText(q, q.a)) + '</strong></div>' +
+          '<div class="answer-box is-correct"><span class="mono-label">正确答案</span><strong>' + esc(rawCorrectText(q)) + '</strong></div>' +
         '</div>' +
         '<p class="mistake-exp">' + esc(q.exp) + '</p>' +
         '<div class="mistake-foot">' +
@@ -1722,7 +1911,7 @@
     const todayCount = (state.daily[dateKey()] || {}).total || 0;
     const mistakeCount = Object.keys(state.mistakes).filter((id) => BY_ID.has(id)).length;
     const byChapter = chapterAttemptStats();
-    const typeStats = ["single", "multi", "judge"].map((type) => {
+    const typeStats = ["single", "multi", "judge", "fill", "sort"].map((type) => {
       let total = 0;
       let correct = 0;
       state.attempts.forEach((a) => {
@@ -1928,7 +2117,7 @@
   function openExamConfirm() {
     const s = liveCurrent();
     if (!s || s.immediate) return;
-    const answered = s.questions.filter((q) => (s.selections[q.id] || []).length).length;
+    const answered = s.questions.filter((q) => isAnswered(q, s.selections[q.id])).length;
     const left = s.questions.length - answered;
     askConfirm({
       eyebrow: "SUBMIT EXAM",
@@ -1975,7 +2164,7 @@
     if (!s || !s.finished || !s.result) return;
     const ids = s.questions.filter((q) => {
       const ans = s.answers[q.id];
-      return !(ans && ans.length) || !sameSet(normalizeSelection(ans, q), q.answer);
+      return !isAnswered(q, ans) || !isCorrectAnswer(q, ans);
     }).map((q) => q.id);
     if (!ids.length) {
       toast("这一套没有错题。");
@@ -2438,6 +2627,21 @@
       case "goto-question":
         gotoQuestion(Number(el.dataset.index));
         break;
+      case "sort-pick": {
+        const s = liveCurrent();
+        if (!s) break;
+        const q = currentQuestion(s);
+        if (q.type !== "sort" || s.submitted[q.id]) break;
+        let sel = normalizeSelection(s.selections[q.id], q);
+        const index = Number(el.dataset.index);
+        const at = sel.indexOf(index);
+        if (at >= 0) sel.splice(at, 1);
+        else sel.push(index);
+        s.selections[q.id] = normalizeSelection(sel, q);
+        syncOptionUi(q);
+        saveState();
+        break;
+      }
       case "toggle-bookmark":
         toggleBookmark(el.dataset.qid);
         break;
@@ -2486,6 +2690,11 @@
       case "bank-reset":
         ui.bank = { search: "", ch: "all", type: "all", status: "all", page: 1 };
         renderBank();
+        break;
+      case "bank-homework":
+        ui.bank = { search: "学习通", ch: "all", type: "all", status: "all", page: 1 };
+        renderBank();
+        window.scrollTo(0, 0);
         break;
       case "bank-page":
         ui.bank.page = Number(el.dataset.page) || 1;
@@ -2537,6 +2746,22 @@
     saveState();
   }
 
+  function handleFillChange(input) {
+    const s = liveCurrent();
+    if (!s) return;
+    const q = currentQuestion(s);
+    if (q.type !== "fill" || s.submitted[q.id]) return;
+    const values = Array.from(app.querySelectorAll(".fill-blank")).map((el) => el.value);
+    s.selections[q.id] = normalizeSelection(values, q);
+    syncOptionUi(q);
+    saveState();
+  }
+
+  function handleInput(e) {
+    const t = e.target;
+    if (t && t.matches && t.matches(".fill-blank")) handleFillChange(t);
+  }
+
   function handleChange(e) {
     const t = e.target;
     if (!t) return;
@@ -2550,7 +2775,9 @@
     }
     if (t.matches && t.matches(".options input")) {
       handleOptionChange(t);
+      return;
     }
+    if (t.matches && t.matches(".fill-blank")) handleFillChange(t);
   }
 
   function handleSubmit(e) {
@@ -2588,6 +2815,15 @@
         e.preventDefault();
         search.focus();
         search.select();
+      }
+      return;
+    }
+    if (route === "practice" && e.key === "Enter" && t && t.matches && t.matches("input.fill-blank")) {
+      const s = liveCurrent();
+      if (s) {
+        e.preventDefault();
+        if (s.immediate && !s.submitted[currentQuestion(s).id]) submitCurrent();
+        else nextQuestion();
       }
       return;
     }
@@ -2679,6 +2915,7 @@
 
     document.addEventListener("click", handleClick);
     document.addEventListener("change", handleChange);
+    document.addEventListener("input", handleInput);
     document.addEventListener("submit", handleSubmit);
     document.addEventListener("keydown", handleKeydown);
     modalRoot.addEventListener("click", (e) => {

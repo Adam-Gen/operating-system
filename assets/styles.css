@@ -3140,6 +3140,7 @@ input:focus-visible + .opt-key {
 .page-head-aside {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 9px;
   padding-bottom: 4px;
@@ -4742,6 +4743,315 @@ h2[tabindex="-1"]:focus {
   outline: none;
 }
 
+.q-text,
+.mistake-q,
+.review-item h3,
+.detail-q {
+  white-space: pre-wrap;
+}
+
+.answer-key {
+  flex: 0 1 auto;
+  max-width: min(560px, 100%);
+  border-radius: 14px;
+  text-align: right;
+  white-space: normal;
+  line-height: 1.45;
+}
+
+.fill-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--fill-cols, 2), minmax(0, 1fr));
+  gap: 12px;
+  margin: 24px 0 10px;
+}
+
+.fill-bank {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 20px 0 14px;
+}
+
+.fill-bank span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.fill-bank b {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
+.q-text-long {
+  margin-bottom: 18px;
+  font-size: clamp(20px, 1.85vw, 25px);
+  line-height: 1.58;
+  letter-spacing: -0.015em;
+}
+
+.fill-grid.is-single {
+  max-width: 320px;
+}
+
+.fill-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface-2);
+  transition: background 160ms ease, border-color 160ms ease;
+}
+
+.fill-label {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.fill-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fill-blank {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  outline: none;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+select.fill-blank {
+  padding: 0 10px;
+  font-family: var(--font-body);
+  font-weight: 600;
+}
+
+.fill-blank:focus-visible {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px rgba(201, 245, 63, 0.4);
+}
+
+.fill-field.is-correct {
+  border-color: rgba(23, 122, 87, 0.35);
+  background: rgba(23, 122, 87, 0.08);
+}
+
+.fill-field.is-wrong {
+  border-color: rgba(201, 58, 54, 0.35);
+  background: rgba(201, 58, 54, 0.08);
+}
+
+.fill-field.is-correct .fill-blank {
+  border-color: rgba(23, 122, 87, 0.4);
+}
+
+.fill-field.is-wrong .fill-blank {
+  border-color: rgba(201, 58, 54, 0.4);
+}
+
+.fill-result {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #fff;
+}
+
+.fill-field.is-correct .fill-result {
+  background: var(--green);
+}
+
+.fill-field.is-wrong .fill-result {
+  background: var(--red);
+}
+
+.fill-result svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.fill-hint,
+.detail-hint {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.detail-hint {
+  margin: 0 0 4px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.sort-wrap {
+  margin: 24px 0 10px;
+}
+
+.sort-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sort-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 58px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 160ms var(--ease-out), border-color 160ms ease, background 160ms ease, color 160ms ease;
+}
+
+.sort-option:hover:not(:disabled) {
+  border-color: var(--ink);
+  transform: translateY(-1px);
+}
+
+.sort-option.is-selected {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.sort-option.is-selected.is-correct {
+  border-color: var(--green);
+  background: rgba(23, 122, 87, 0.12);
+  color: var(--ink);
+}
+
+.sort-option.is-selected.is-wrong {
+  border-color: var(--red);
+  background: rgba(201, 58, 54, 0.12);
+  color: var(--ink);
+}
+
+.sort-option:disabled {
+  cursor: default;
+}
+
+.sort-key {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid currentColor;
+  border-radius: 11px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  opacity: 0.72;
+}
+
+.sort-text {
+  flex: 1;
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+
+.sort-rank {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--lime);
+  color: #111512;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  opacity: 0;
+  transform: scale(0.7);
+  transition: opacity 140ms ease, transform 160ms var(--ease-out);
+}
+
+.sort-option.is-selected .sort-rank {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.sort-order {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.sort-order strong {
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
+}
+
+.context-options {
+  display: grid;
+  gap: 5px;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  list-style: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.context-options li {
+  display: flex;
+  gap: 8px;
+}
+
+.context-options b {
+  min-width: 14px;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
 /* ==========================================================================
    Responsive
    ========================================================================== */
@@ -5356,6 +5666,24 @@ h2[tabindex="-1"]:focus {
 
   .practice-side .side-card:first-child {
     grid-column: auto;
+  }
+
+  .fill-grid {
+    --fill-cols: 2 !important;
+    gap: 9px;
+  }
+
+  .fill-grid.is-single {
+    --fill-cols: 1 !important;
+  }
+
+  .fill-field {
+    padding: 10px 11px 12px;
+  }
+
+  .sort-option {
+    min-height: 56px;
+    padding: 11px 12px;
   }
 
   .nav-grid {

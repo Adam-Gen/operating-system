@@ -312,8 +312,10 @@
       daily: {},
       bookmarks: [],
       mistakes: {},
+      notes: {},
+      bestCombo: 0,
       current: null,
-      settings: { dailyGoal: 20 },
+      settings: { dailyGoal: 20, sound: false },
       createdAt: Date.now()
     };
   }
@@ -326,14 +328,17 @@
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object") return base;
       const merged = Object.assign(base, parsed);
-      merged.settings = Object.assign({ dailyGoal: 20 }, parsed.settings || {});
+      merged.settings = Object.assign({ dailyGoal: 20, sound: false }, parsed.settings || {});
       merged.srs = parsed.srs && typeof parsed.srs === "object" ? parsed.srs : {};
       merged.attempts = Array.isArray(parsed.attempts) ? parsed.attempts : [];
       merged.sessions = Array.isArray(parsed.sessions) ? parsed.sessions : [];
       merged.daily = parsed.daily && typeof parsed.daily === "object" ? parsed.daily : {};
       merged.bookmarks = Array.isArray(parsed.bookmarks) ? parsed.bookmarks.filter((id) => BY_ID.has(id)) : [];
       merged.mistakes = parsed.mistakes && typeof parsed.mistakes === "object" ? parsed.mistakes : {};
+      merged.notes = parsed.notes && typeof parsed.notes === "object" ? parsed.notes : {};
+      merged.bestCombo = Number(parsed.bestCombo) || 0;
       merged.theme = parsed.theme === "dark" ? "dark" : "light";
+      merged.settings.sound = !!merged.settings.sound;
       if (![10, 15, 20, 30].includes(Number(merged.settings.dailyGoal))) merged.settings.dailyGoal = 20;
       if (merged.current && Array.isArray(merged.current.questions) && !merged.current.finished) {
         merged.current.activeSince = null;
@@ -622,9 +627,29 @@
     return pickBalancedFrom(RAW, limit, rng).map((q) => q.id);
   }
 
-  function customSessionIds(chapters, count) {
+  function filterPoolForSetup(chapters, filters) {
+    const f = filters || {};
+    const types = Array.isArray(f.types) && f.types.length ? f.types : null;
+    const source = f.source || "all";
+    const scope = f.scope || "all";
+    return RAW.filter((q) => {
+      if (!chapters.includes(q.ch)) return false;
+      if (types && !types.includes(q.type)) return false;
+      if (source === "homework" && q.suite !== "homework") return false;
+      if (source === "lecture" && q.suite === "homework") return false;
+      if (scope === "mistakes" && !state.mistakes[q.id]) return false;
+      if (scope === "bookmarked" && !state.bookmarks.includes(q.id)) return false;
+      if (scope === "unmastered") {
+        const s = state.srs[q.id];
+        if (s && (s.level || 0) >= 3) return false;
+      }
+      return true;
+    });
+  }
+
+  function customSessionIds(chapters, count, filters) {
     const limit = count || 15;
-    const pool = RAW.filter((q) => chapters.includes(q.ch));
+    const pool = filterPoolForSetup(chapters, filters);
     const rng = mulberry32(hashString("custom|" + Date.now() + "|" + chapters.join(",")));
     if (chapters.length === 1) {
       const qs = shuffleWith(pool, rng).slice(0, limit).map((q) => q.id);
@@ -688,6 +713,8 @@
       activeSince: Date.now(),
       finished: false,
       startedAt: Date.now(),
+      combo: 0,
+      maxCombo: 0,
       chapters: Array.from(new Set(prepared.map((q) => q.ch))),
       returnTo: opts.returnTo || ""
     };
@@ -810,10 +837,19 @@
     s.answers[q.id] = sel;
     s.submitted[q.id] = true;
     s.recorded[q.id] = true;
-    recordAnswer(q, sel, { mode: s.mode });
+    const ok = recordAnswer(q, sel, { mode: s.mode });
+    if (ok) {
+      s.combo = (s.combo || 0) + 1;
+      s.maxCombo = Math.max(s.maxCombo || 0, s.combo);
+      state.bestCombo = Math.max(state.bestCombo || 0, s.combo);
+      if (window.KERNEL_FX && window.KERNEL_FX.sound) window.KERNEL_FX.sound.correct(s.combo);
+    } else {
+      s.combo = 0;
+      if (window.KERNEL_FX && window.KERNEL_FX.sound) window.KERNEL_FX.sound.wrong();
+    }
     updateHeader();
     saveState();
-    renderPractice({ keepScroll: true, focus: "primary" });
+    renderPractice({ keepScroll: true, focus: "primary", verdict: ok ? "correct" : "wrong" });
   }
 
   function nextQuestion() {
@@ -831,7 +867,7 @@
     }
     s.index += 1;
     saveState();
-    renderPractice({ focus: "question" });
+    renderPractice({ focus: "question", slideDir: "next" });
   }
 
   function prevQuestion() {
@@ -839,7 +875,7 @@
     if (!s || s.finished || s.index <= 0) return;
     s.index -= 1;
     saveState();
-    renderPractice({ focus: "question" });
+    renderPractice({ focus: "question", slideDir: "prev" });
   }
 
   function gotoQuestion(index) {
@@ -949,6 +985,7 @@
   }
 
   function celebrateResult(root, score) {
+    if (score >= 90 && window.KERNEL_FX && window.KERNEL_FX.sound) window.KERNEL_FX.sound.celebrate();
     if (reducedMotion() || score < 90) return;
     const card = root.querySelector(".result-score-card");
     if (!card) return;
@@ -1082,21 +1119,21 @@
      Home
      ======================================================================== */
   const KINETIC_ITEMS = [
-    ["进程调度", "PROCESS"],
-    ["内存分配", "MEMORY"],
-    ["缺页中断", "PAGE FAULT"],
-    ["死锁避免", "DEADLOCK"],
-    ["文件系统", "FILESYSTEM"],
-    ["设备管理", "I/O"],
-    ["虚拟存储", "VIRTUAL MEM"],
-    ["中断处理", "INTERRUPT"]
+    ["进程调度", "PROCESS", "lab:cpu"],
+    ["内存分配", "MEMORY", "ch:4"],
+    ["缺页中断", "PAGE FAULT", "lab:page"],
+    ["死锁避免", "DEADLOCK", "lab:banker"],
+    ["文件系统", "FILESYSTEM", "ch:7"],
+    ["磁盘寻道", "DISK I/O", "lab:disk"],
+    ["虚拟存储", "VIRTUAL MEM", "lab:page"],
+    ["中断处理", "INTERRUPT", "ch:6"]
   ];
 
   function kineticBandMarkup() {
-    const group = KINETIC_ITEMS.map(([cn, en]) =>
-      '<span class="kinetic-item"><b>' + cn + '</b><span>' + en + '</span><i class="kinetic-dot"></i></span>'
+    const group = KINETIC_ITEMS.map(([cn, en, jump]) =>
+      '<button class="kinetic-item" type="button" data-action="kinetic-jump" data-jump="' + jump + '" tabindex="-1"><b>' + cn + '</b><span>' + en + '</span><i class="kinetic-dot"></i></button>'
     ).join("");
-    return '<div class="kinetic-band" aria-hidden="true"><div class="kinetic-track">' + group + group + group + '</div></div>';
+    return '<div class="kinetic-band" aria-label="快捷核心专题导航"><div class="kinetic-track">' + group + group + group + '</div></div>';
   }
 
   const DEMO_QUESTIONS = [
@@ -1228,11 +1265,50 @@
             '<div class="plan-foot"><button class="btn btn-dark" type="button" data-action="' + plan.action + '"' + plan.data + '>' + esc(plan.cta) + icon("arrow-right") + '</button><small>' + esc(plan.foot) + '</small></div>' +
           '</article>' +
           '<div class="stat-grid">' +
-            '<article class="stat-card"><div class="stat-top"><span class="mono-label">MASTERED</span><span class="stat-icon">' + icon("target") + '</span></div><div><p class="stat-value">' + o.mastered + '<small>/ ' + RAW.length + '</small></p><p class="stat-note">' + (o.seen ? o.seen + ' 题已开始 · 连续答对 3 次记为掌握' : "还没有作答记录，先刷一组") + '</p></div></article>' +
-            '<article class="stat-card"><div class="stat-top"><span class="mono-label">ACCURACY</span><span class="stat-icon">' + icon("chart") + '</span></div><div><p class="stat-value">' + (acc == null ? "—" : acc + '<small>%</small>') + '</p><p class="stat-note">' + (o.attempts ? "累计作答 " + o.attempts + " 次" : "完成练习后开始统计") + '</p></div></article>' +
-            '<article class="stat-card"><div class="stat-top"><span class="mono-label">STREAK</span><span class="stat-icon">' + icon("flame") + '</span></div><div><p class="stat-value">' + streak + '<small>天</small></p><p class="stat-note">' + (streak ? "今日已完成 " + todayCount + " 题" : "完成一组练习，点亮第一天") + '</p></div></article>' +
-            '<article class="stat-card"><div class="stat-top"><span class="mono-label">DUE REVIEW</span><span class="stat-icon">' + icon("rotate") + '</span></div><div><p class="stat-value">' + due.length + '<small>题</small></p><p class="stat-note">错题本 ' + mistakeCount + ' 题 · 到期优先回看</p></div></article>' +
+            '<article class="stat-card"><div class="stat-top"><span class="mono-label">MASTERED</span><span class="stat-icon">' + icon("target") + '</span></div><div><p class="stat-value"><span data-count-to="' + o.mastered + '">' + o.mastered + '</span><small>/ ' + RAW.length + '</small></p><p class="stat-note">' + (o.seen ? o.seen + ' 题已开始 · 连续答对 3 次记为掌握' : "还没有作答记录，先刷一组") + '</p></div></article>' +
+            '<article class="stat-card"><div class="stat-top"><span class="mono-label">ACCURACY</span><span class="stat-icon">' + icon("chart") + '</span></div><div><p class="stat-value">' + (acc == null ? "—" : '<span data-count-to="' + acc + '">' + acc + '</span><small>%</small>') + '</p><p class="stat-note">' + (o.attempts ? "累计作答 " + o.attempts + " 次" : "完成练习后开始统计") + '</p></div></article>' +
+            '<article class="stat-card"><div class="stat-top"><span class="mono-label">STREAK</span><span class="stat-icon">' + icon("flame") + '</span></div><div><p class="stat-value"><span data-count-to="' + streak + '">' + streak + '</span><small>天</small></p><p class="stat-note">' + (streak ? "今日已完成 " + todayCount + " 题" : "完成一组练习，点亮第一天") + '</p></div></article>' +
+            '<article class="stat-card"><div class="stat-top"><span class="mono-label">DUE REVIEW</span><span class="stat-icon">' + icon("rotate") + '</span></div><div><p class="stat-value"><span data-count-to="' + due.length + '">' + due.length + '</span><small>题</small></p><p class="stat-note">错题本 ' + mistakeCount + ' 题 · 到期优先回看</p></div></article>' +
           '</div>' +
+        '</div>' +
+        '<div class="studio-bento">' +
+          '<article class="feature-bento-card is-dark">' +
+            '<div>' +
+              '<div class="feature-bento-top">' +
+                '<div><p class="eyebrow"><span class="dot"></span>KERNEL LAB · 4 LIVE SIMULATORS</p><h3>内核可视化<em>实验室</em></h3></div>' +
+                '<span class="tag accent">交互推演</span>' +
+              '</div>' +
+              '<p>亲手跑一遍 CPU 进程甘特图、复现 FIFO Belady 异常、逐步验证银行家安全序列与磁盘磁头寻道轨迹。</p>' +
+            '</div>' +
+            '<div class="mini-gantt" aria-hidden="true">' +
+              '<div class="mini-gantt-head"><span>LIVE SCHEDULER · RR / SJF / HRRN</span><span>60FPS</span></div>' +
+              '<div class="mini-gantt-bars"><span>P1</span><span>P2</span><span>P3</span><span>P4</span><span>P1</span></div>' +
+            '</div>' +
+            '<div class="feature-chip-row">' +
+              '<button class="feature-jump-chip" type="button" data-action="open-lab-tool" data-tool="cpu">' + icon("cpu") + 'CPU 调度台</button>' +
+              '<button class="feature-jump-chip" type="button" data-action="open-lab-tool" data-tool="page">页面置换 · Belady</button>' +
+              '<button class="feature-jump-chip" type="button" data-action="open-lab-tool" data-tool="banker">银行家算法</button>' +
+              '<button class="feature-jump-chip" type="button" data-action="open-lab-tool" data-tool="disk">磁盘寻道雷达</button>' +
+            '</div>' +
+          '</article>' +
+          '<article class="feature-bento-card is-editorial">' +
+            '<div>' +
+              '<div class="feature-bento-top">' +
+                '<div><p class="eyebrow"><span class="dot"></span>3D FLASHCARDS · SPACED RECALL</p><h3>3D 空间<em>记忆闪卡</em></h3></div>' +
+                '<span class="tag">手势 + 快捷键</span>' +
+              '</div>' +
+              '<p>物理拖拽左右划卡、3D 透视翻面核对解析与出处，进度直接同步本机间隔复习曲线。</p>' +
+            '</div>' +
+            '<div class="mini-fc-preview" aria-hidden="true">' +
+              '<div class="mini-fc-card c2"></div>' +
+              '<div class="mini-fc-card c1"></div>' +
+              '<div class="mini-fc-card c0"><span>Space 翻面 · 拖拽评级</span><span class="tag accent">SRS</span></div>' +
+            '</div>' +
+            '<div class="hero-actions">' +
+              '<button class="btn btn-primary btn-sm" type="button" data-action="open-flashcards" data-source="smart">开始智能闪卡' + icon("arrow-right") + '</button>' +
+              '<button class="btn btn-outline btn-sm" type="button" data-action="open-flashcards" data-source="mistakes">错题速刷</button>' +
+            '</div>' +
+          '</article>' +
         '</div>' +
         '<div class="dash-lower">' +
           '<div class="panel-card">' +
@@ -1454,6 +1530,8 @@
     const questionType = TYPE_NAME[q.type] || "单选";
     const group = q.type === "multi" ? "多选（选出所有正确项）" : questionType;
     const answerArea = q.type === "fill" ? fillMarkup(q, selected, submitted) : q.type === "sort" ? sortMarkup(q, selected, submitted) : optionsMarkup(s, q, selected, submitted);
+    const labMatch = window.KERNEL_LAB && window.KERNEL_LAB.matchLabTool ? window.KERNEL_LAB.matchLabTool(q) : null;
+    const savedNote = (state.notes && state.notes[q.id]) || "";
     const explanation = submitted
       ? '<section class="explanation ' + (correct ? "is-correct" : "is-wrong") + '" id="explanation" aria-live="polite">' +
           '<div class="explanation-head">' +
@@ -1465,6 +1543,11 @@
           '<div class="explanation-meta">' +
             '<span>' + icon("book-open") + '课件出处 · ' + esc(q.src) + '</span>' +
             '<span>' + icon("target") + '知识点 · ' + esc(q.topic) + '</span>' +
+          '</div>' +
+          (labMatch ? '<button class="lab-jump-btn" type="button" data-action="open-lab-tool" data-tool="' + labMatch.tool + '">' + icon("cpu") + '<span>' + labMatch.label + '</span>' + icon("arrow-right") + '</button>' : '') +
+          '<div class="note-box">' +
+            '<div class="note-box-head"><span class="mono-label">MY NOTE / 个人助记笔记（自动保存）</span>' + (savedNote ? '<span class="note-preview-chip">已记录</span>' : '') + '</div>' +
+            '<textarea class="note-textarea" data-note-qid="' + esc(q.id) + '" placeholder="记下口诀、公式或易错陷阱，后续在题库、闪卡和错题本都会同步显示…">' + esc(savedNote) + '</textarea>' +
           '</div>' +
         '</section>'
       : "";
@@ -1495,6 +1578,19 @@
       : '<span><kbd>Enter</kbd> ' + (s.immediate && submitted ? "下一题" : s.immediate ? "提交" : "下一题") + '</span><span><kbd>B</kbd> 收藏</span>';
     const answeredCount = s.immediate ? Object.keys(s.submitted).length : s.questions.filter((qq) => isAnswered(qq, s.selections[qq.id])).length;
 
+    const comboHtml = s.immediate && (s.combo || 0) >= 2
+      ? '<span class="combo-pill' + (s.combo >= 5 ? " is-fire" : "") + '" aria-live="polite">COMBO ×' + s.combo + '</span>'
+      : "";
+    const paneAnim = opts.verdict === "correct"
+      ? " is-correct-pulse"
+      : opts.slideDir === "next"
+        ? " anim-next"
+        : opts.slideDir === "prev"
+          ? " anim-prev"
+          : "";
+    const isZen = body.classList.contains("is-zen");
+    const scratchOpen = !!(window.KERNEL_LAB && window.KERNEL_LAB.isScratchpadOpen && window.KERNEL_LAB.isScratchpadOpen());
+
     app.innerHTML = '<div class="view practice-view">' +
       '<div class="practice-top">' +
         '<div class="practice-top-left">' +
@@ -1502,15 +1598,18 @@
           '<span class="practice-title">' + esc(s.title) + '</span>' +
           '<span class="tag accent">' + (s.immediate ? "练习模式" : "考试模式") + '</span>' +
           '<span class="tag chapter-tag">' + (ch ? "第 " + ch.id + " 章 · " + esc(ch.name) : "") + '</span>' +
+          comboHtml +
         '</div>' +
         '<div class="practice-top-right">' +
+          '<button class="practice-tool-btn' + (scratchOpen ? " is-active" : "") + '" type="button" data-action="toggle-scratchpad" title="演算草稿与位换算器 · S">' + icon("edit") + '<span>演算纸</span></button>' +
+          '<button class="practice-tool-btn' + (isZen ? " is-active" : "") + '" type="button" data-action="toggle-zen" title="专注模式 · F">' + icon("maximize") + '<span>' + (isZen ? "退出专注" : "专注") + '</span></button>' +
           timerMarkup(s) +
           (s.immediate ? "" : '<button class="btn btn-dark btn-sm" type="button" data-action="open-exam-confirm">' + icon("trophy") + '交卷</button>') +
         '</div>' +
       '</div>' +
       '<div class="practice-progress"><i style="--p:' + (total ? (s.index + 1) / total : 0).toFixed(4) + '"></i></div>' +
       '<div class="practice-grid">' +
-        '<article class="question-pane">' +
+        '<article class="question-pane' + paneAnim + '">' +
           '<div class="q-meta">' +
             '<span class="q-index"><strong>' + pad2(s.index + 1) + '</strong> / ' + pad2(total) + '</span>' +
             '<span class="tag ' + typeTagClass(q.type) + '">' + group + '</span>' +
@@ -1800,7 +1899,10 @@
     const page = ui.bank.page;
     const slice = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
     const summary = '<div class="bank-summary"><span>匹配到 <strong>' + total + '</strong> 道题 · 第 ' + page + ' / ' + pages + ' 页</span>' +
-      (ui.bank.search || ui.bank.ch !== "all" || ui.bank.type !== "all" || ui.bank.status !== "all" ? '<button class="text-link" type="button" data-action="bank-reset">' + icon("rotate") + '清空筛选</button>' : '<span class="mono-label">SORTED BY CHAPTER</span>') +
+      '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">' +
+        (total > 0 ? '<button class="btn btn-primary btn-sm" type="button" data-action="bank-practice-filtered">' + icon("play") + '开练这 ' + Math.min(total, 30) + ' 题</button>' : '') +
+        (ui.bank.search || ui.bank.ch !== "all" || ui.bank.type !== "all" || ui.bank.status !== "all" ? '<button class="text-link" type="button" data-action="bank-reset">' + icon("rotate") + '清空筛选</button>' : '<span class="mono-label">SORTED BY CHAPTER</span>') +
+      '</div>' +
     '</div>';
     if (!slice.length) {
       return summary + emptyState({
@@ -1824,6 +1926,7 @@
             '<span class="tag">第 ' + q.ch + ' 章 · ' + esc(c ? c.short : "") + '</span>' +
             '<span class="tag ' + typeTagClass(q.type) + '">' + (TYPE_NAME[q.type] || "单选") + '</span>' +
             '<span class="tag ' + status.cls + '">' + status.label + '</span>' +
+            (state.notes && state.notes[q.id] ? '<span class="note-preview-chip">含笔记</span>' : '') +
           '</div>' +
           '<p class="bank-q">' + esc(q.q) + '</p>' +
           '<div class="bank-foot">' +
@@ -1909,6 +2012,8 @@
       ? '<div class="detail-options">' + options + '</div>'
       : '<p class="detail-hint">填空题，共 ' + q.blanks.length + ' 个空。</p>';
     const answerLabel = correctAnswerLabel(q);
+    const labMatch = window.KERNEL_LAB && window.KERNEL_LAB.matchLabTool ? window.KERNEL_LAB.matchLabTool(raw) : null;
+    const savedNote = (state.notes && state.notes[q.id]) || "";
     openModal(
       '<div class="modal-panel modal-wide" role="dialog" aria-modal="true" aria-labelledby="detail-title">' +
         '<div class="modal-head">' +
@@ -1921,6 +2026,11 @@
           '<h3>正确答案 · ' + esc(answerLabel) + '</h3>' +
           '<p>' + esc(q.exp) + '</p>' +
           '<p class="mono" style="color:var(--muted);font-size:12px">' + esc(q.src) + ' · ' + (st ? "答对 " + (st.correct || 0) + " 次 · 答错 " + (st.wrong || 0) + " 次" : "尚未作答") + '</p>' +
+          (labMatch ? '<button class="lab-jump-btn" type="button" data-action="open-lab-tool" data-tool="' + labMatch.tool + '">' + icon("cpu") + '<span>' + labMatch.label + '</span>' + icon("arrow-right") + '</button>' : '') +
+        '</div>' +
+        '<div class="note-box">' +
+          '<div class="note-box-head"><span class="mono-label">MY NOTE / 个人助记笔记</span>' + (savedNote ? '<span class="note-preview-chip">已保存</span>' : '') + '</div>' +
+          '<textarea class="note-textarea" data-note-qid="' + esc(q.id) + '" placeholder="记录解题思路或公式口诀…">' + esc(savedNote) + '</textarea>' +
         '</div>' +
         '<div class="modal-actions" style="justify-content:space-between;margin-top:22px">' +
           '<button class="icon-btn bookmark-btn ' + (bookmarked ? "is-active" : "") + '" type="button" data-action="toggle-bookmark" data-qid="' + esc(q.id) + '" aria-label="' + (bookmarked ? "取消收藏" : "收藏") + '" aria-pressed="' + (bookmarked ? "true" : "false") + '">' + icon("bookmark") + '</button>' +
@@ -1981,6 +2091,7 @@
           '<div class="answer-box is-correct"><span class="mono-label">正确答案</span><strong>' + esc(rawCorrectText(q)) + '</strong></div>' +
         '</div>' +
         '<p class="mistake-exp">' + esc(q.exp) + '</p>' +
+        (state.notes && state.notes[q.id] ? '<div class="fc-note-box" style="margin-bottom:12px"><span class="mono-label">我的笔记</span><p>' + esc(state.notes[q.id]) + '</p></div>' : '') +
         '<div class="mistake-foot">' +
           '<span class="mistake-src">' + esc(q.src) + '</span>' +
           '<div class="mistake-actions">' +
@@ -2024,15 +2135,19 @@
      Analytics
      ======================================================================== */
   function renderStats() {
+    const memMapHtml = window.KERNEL_FX && window.KERNEL_FX.renderMemoryMapCard
+      ? window.KERNEL_FX.renderMemoryMapCard(RAW, CHAPTERS, state)
+      : "";
     if (!state.attempts.length) {
       app.innerHTML = '<div class="view page-view stats-view">' +
-        '<div class="page-head"><div><p class="eyebrow"><span class="dot"></span>学情 / LEARNING ANALYTICS</p><h1>你的学习，<br class="mobile-break">正在<em>形成曲线</em>。</h1><p>完成一组练习后，这里会出现正确率、章节掌握度、题型表现和需要补强的专题。</p></div></div>' +
+        '<div class="page-head"><div><p class="eyebrow"><span class="dot"></span>学情 / LEARNING ANALYTICS</p><h1>你的学习，<br class="mobile-break">正在<em>形成曲线</em>。</h1><p>完成一组练习或闪卡后，这里会自动点亮八章能力雷达与 320 题内核页框位图。</p></div></div>' +
         emptyState({
           icon: "chart",
-          title: "还没有足够的数据",
-          copy: "先做一组 15 道混合题。答完以后，这张页面会自动变成你的学习仪表盘。",
-          buttons: '<div class="hero-actions" style="justify-content:center"><button class="btn btn-primary" type="button" data-action="start-daily">开始今日练习' + icon("arrow-right") + '</button><button class="btn btn-outline" type="button" data-action="start-random-exam">' + icon("shuffle") + '随机模拟卷</button></div>'
+          title: "还没有作答记录",
+          copy: "先做一组 15 道混合题，或点下方 320 题内核位图里的任意页框直接抽查。",
+          buttons: '<div class="hero-actions" style="justify-content:center"><button class="btn btn-primary" type="button" data-action="start-daily">开始今日练习' + icon("arrow-right") + '</button><button class="btn btn-outline" type="button" data-action="open-flashcards" data-source="smart">3D 记忆闪卡</button></div>'
         }) +
+        '<div class="stats-grid" style="margin-top:24px">' + memMapHtml + '</div>' +
       '</div>';
       return;
     }
@@ -2086,6 +2201,9 @@
           '<button class="text-link" type="button" data-action="start-daily" aria-label="用今日练习继续">继续</button>' +
         '</li>').join("") + '</ul>'
       : '<div class="today-empty"><span class="today-empty-mark">' + icon("clock") + '</span><p>还没有完成过一组练习。</p></div>';
+    const radarHtml = window.KERNEL_FX && window.KERNEL_FX.renderRadarCard
+      ? window.KERNEL_FX.renderRadarCard(CHAPTERS, chapterStats, byChapter)
+      : "";
     app.innerHTML = '<div class="view page-view stats-view">' +
       '<div class="page-head">' +
         '<div><p class="eyebrow"><span class="dot"></span>学情 / LEARNING ANALYTICS</p><h1>你的学习，<br class="mobile-break">正在<em>形成曲线</em>。</h1><p>基于本机作答记录生成。看清哪一章、哪一种题型、哪一个专题最该补，比盲目刷题更重要。</p></div>' +
@@ -2100,16 +2218,16 @@
             '<div class="stats-mini-row">' +
               '<div><strong>' + o.mastered + '</strong><span>已掌握题数</span></div>' +
               '<div><strong>' + o.attempts + '</strong><span>累计作答</span></div>' +
-              '<div><strong>' + o.seen + '</strong><span>已开始题目</span></div>' +
+              '<div><strong>' + (state.bestCombo || 0) + '</strong><span>最高连击</span></div>' +
             '</div>' +
           '</div>' +
           '<div class="result-ring" style="--ring:' + accPct + '">' + ringSvg(accPct) + '<div class="result-ring-text"><strong>' + accPct + '<small>%</small></strong><span>ACCURACY</span></div></div>' +
         '</div>' +
         '<div class="stats-cards">' +
-          '<article class="stat-card"><div class="stat-top"><span class="mono-label">MASTERED</span><span class="stat-icon">' + icon("target") + '</span></div><div><p class="stat-value">' + o.mastered + '<small>/ ' + RAW.length + '</small></p><p class="stat-note">连续答对 3 次即掌握</p></div></article>' +
-          '<article class="stat-card"><div class="stat-top"><span class="mono-label">STREAK</span><span class="stat-icon">' + icon("flame") + '</span></div><div><p class="stat-value">' + streak + '<small>天</small></p><p class="stat-note">今天已完成 ' + todayCount + ' 题</p></div></article>' +
-          '<article class="stat-card"><div class="stat-top"><span class="mono-label">TODAY</span><span class="stat-icon">' + icon("check") + '</span></div><div><p class="stat-value">' + todayCount + '<small>题</small></p><p class="stat-note">每日目标 ' + (state.settings.dailyGoal || 20) + ' 题</p></div></article>' +
-          '<article class="stat-card"><div class="stat-top"><span class="mono-label">MISTAKES</span><span class="stat-icon">' + icon("alert") + '</span></div><div><p class="stat-value">' + mistakeCount + '<small>题</small></p><p class="stat-note">重做答对后自动移出</p></div></article>' +
+          '<article class="stat-card"><div class="stat-top"><span class="mono-label">MASTERED</span><span class="stat-icon">' + icon("target") + '</span></div><div><p class="stat-value"><span data-count-to="' + o.mastered + '">' + o.mastered + '</span><small>/ ' + RAW.length + '</small></p><p class="stat-note">连续答对 3 次即掌握</p></div></article>' +
+          '<article class="stat-card"><div class="stat-top"><span class="mono-label">STREAK</span><span class="stat-icon">' + icon("flame") + '</span></div><div><p class="stat-value"><span data-count-to="' + streak + '">' + streak + '</span><small>天</small></p><p class="stat-note">今天已完成 ' + todayCount + ' 题</p></div></article>' +
+          '<article class="stat-card"><div class="stat-top"><span class="mono-label">TODAY</span><span class="stat-icon">' + icon("check") + '</span></div><div><p class="stat-value"><span data-count-to="' + todayCount + '">' + todayCount + '</span><small>题</small></p><p class="stat-note">每日目标 ' + (state.settings.dailyGoal || 20) + ' 题</p></div></article>' +
+          '<article class="stat-card"><div class="stat-top"><span class="mono-label">MISTAKES</span><span class="stat-icon">' + icon("alert") + '</span></div><div><p class="stat-value"><span data-count-to="' + mistakeCount + '">' + mistakeCount + '</span><small>题</small></p><p class="stat-note">重做答对后自动移出</p></div></article>' +
         '</div>' +
       '</div>' +
       '<div class="stats-grid">' +
@@ -2117,24 +2235,26 @@
           '<div class="panel-head"><div><p class="eyebrow">BY CHAPTER</p><h3>章节掌握度</h3><p>按“连续答对 3 次”统计掌握；右侧是历史正确率。</p></div></div>' +
           '<div class="result-chapter-list">' + chapterRows + '</div>' +
         '</div>' +
+        radarHtml +
         '<div class="panel-card stats-col-5">' +
           '<div class="panel-head"><div><p class="eyebrow">BY TYPE</p><h3>题型正确率</h3><p>多选与判断是拉开差距的地方。</p></div></div>' +
           '<div class="type-list">' + typeRows + '</div>' +
           '<div class="type-note">' + icon("info") + '<span>多选题少选或多选均计错；判断题答错同样会进入错题本与间隔复习队列。</span></div>' +
         '</div>' +
-        '<div class="panel-card stats-col-5">' +
-          '<div class="panel-head"><div><p class="eyebrow">FOCUS NEXT</p><h3>最该补的专题</h3><p>至少作答 2 次的专题优先，同组内按正确率排序。</p></div></div>' +
-          topicRows +
-        '</div>' +
         '<div class="panel-card stats-col-7">' +
           '<div class="panel-head"><div><p class="eyebrow">RECENT RUNS</p><h3>最近练习</h3><p>每一组练习的分数、题量和用时。</p></div><button class="text-link" type="button" data-action="start-random-exam">来一套新的 ' + icon("arrow-right") + '</button></div>' +
           sessionRows +
         '</div>' +
-        '<div class="panel-card stats-col-12 activity-wide">' +
+        '<div class="panel-card stats-col-5">' +
+          '<div class="panel-head"><div><p class="eyebrow">FOCUS NEXT</p><h3>最该补的专题</h3><p>至少作答 2 次的专题优先，同组内按正确率排序。</p></div></div>' +
+          topicRows +
+        '</div>' +
+        '<div class="panel-card stats-col-7 activity-wide">' +
           '<div class="panel-head"><div><p class="eyebrow">14-DAY PULSE</p><h3>近 14 天学习轨迹</h3></div><span class="tag">' + total14 + ' 题</span></div>' +
           weekChartHtml(days14) +
           '<p class="chart-hint-mobile">左右滑动查看完整 14 天</p>' +
         '</div>' +
+        memMapHtml +
       '</div>' +
     '</div>';
   }
@@ -2312,40 +2432,78 @@
   /* ========================================================================
      Setup & settings modals
      ======================================================================== */
+  function updateSetupPoolCounter() {
+    const form = document.getElementById("setup-form");
+    const bar = document.getElementById("setup-pool-bar");
+    if (!form || !bar) return;
+    const fd = new FormData(form);
+    const chapters = fd.getAll("chs").map(Number).filter((n) => CH_MAP.has(n));
+    const types = fd.getAll("types");
+    const source = fd.get("source") || "all";
+    const scope = fd.get("scope") || "all";
+    const pool = filterPoolForSetup(chapters, { types: types, source: source, scope: scope });
+    bar.classList.toggle("is-empty", pool.length === 0);
+    bar.innerHTML = '<span>当前条件匹配题池</span><strong>' + pool.length + ' 题可用</strong>';
+    const submitBtn = form.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = pool.length === 0;
+  }
+
   function openSetup() {
     closeMenu();
     pendingConfirm = null;
     const allChecked = CHAPTERS.map((c) => c.id);
     openModal(
-      '<div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="setup-title">' +
+      '<div class="modal-panel modal-wide" role="dialog" aria-modal="true" aria-labelledby="setup-title">' +
         '<div class="modal-head">' +
-          '<div><p class="eyebrow"><span class="dot"></span>BUILD YOUR OWN SET</p><h2 id="setup-title">组一套，只属于你的题。</h2><p>选择章节、题量和模式。练习模式即时显示解析，考试模式交卷后统一判分。</p></div>' +
+          '<div><p class="eyebrow"><span class="dot"></span>BUILD YOUR OWN SET</p><h2 id="setup-title">组一套，只属于你的题。</h2><p>自由组合章节、题型、来源与掌握范围，下方实时计算可用题池。</p></div>' +
           '<button class="icon-btn modal-close" type="button" data-action="close-modal" aria-label="关闭组卷">' + icon("x") + '</button>' +
         '</div>' +
         '<form class="setup-form" id="setup-form">' +
           '<fieldset class="fieldset">' +
             '<legend>01 / 选择章节</legend>' +
-            '<p class="fieldset-hint">可以只练一章，也可以八章混合。混合模式会尽量均衡抽题。</p>' +
             '<div class="choice-grid">' +
               CHAPTERS.map((c) => '<label class="choice-chip"><input type="checkbox" name="chs" value="' + c.id + '"' + (allChecked.includes(c.id) ? " checked" : "") + (c.id === 1 ? " data-autofocus" : "") + '><span><b>' + pad2(c.id) + '</b>' + esc(c.short) + '</span></label>').join("") +
             '</div>' +
           '</fieldset>' +
           '<div class="field-row">' +
             '<fieldset class="fieldset">' +
-              '<legend>02 / 题量</legend>' +
+              '<legend>02 / 题型（全不选默认全部）</legend>' +
+              '<div class="choice-grid">' +
+                [["single", "单选"], ["multi", "多选"], ["judge", "判断"], ["fill", "填空"], ["sort", "排序"]].map(([k, lbl]) =>
+                  '<label class="choice-chip"><input type="checkbox" name="types" value="' + k + '" checked><span>' + lbl + '</span></label>'
+                ).join("") +
+              '</div>' +
+            '</fieldset>' +
+            '<fieldset class="fieldset">' +
+              '<legend>03 / 来源与范围</legend>' +
+              '<div class="choice-grid" style="margin-bottom:8px">' +
+                [["all", "全部来源"], ["lecture", "课堂课件"], ["homework", "学习通作业"]].map(([k, lbl]) =>
+                  '<label class="choice-chip"><input type="radio" name="source" value="' + k + '"' + (k === "all" ? " checked" : "") + '><span>' + lbl + '</span></label>'
+                ).join("") +
+              '</div>' +
+              '<div class="choice-grid">' +
+                [["all", "全部状态"], ["unmastered", "未掌握优先"], ["mistakes", "仅错题"], ["bookmarked", "仅收藏"]].map(([k, lbl]) =>
+                  '<label class="choice-chip"><input type="radio" name="scope" value="' + k + '"' + (k === "all" ? " checked" : "") + '><span>' + lbl + '</span></label>'
+                ).join("") +
+              '</div>' +
+            '</fieldset>' +
+          '</div>' +
+          '<div class="field-row">' +
+            '<fieldset class="fieldset">' +
+              '<legend>04 / 题量</legend>' +
               '<div class="choice-grid">' +
                 [10, 15, 20, 30].map((n) => '<label class="choice-chip"><input type="radio" name="count" value="' + n + '"' + (n === 15 ? " checked" : "") + '><span>' + n + ' 题</span></label>').join("") +
               '</div>' +
-              '<p class="fieldset-hint" style="margin-top:10px">章节题量不足时，将按实际可用题目数生成。</p>' +
             '</fieldset>' +
             '<fieldset class="fieldset">' +
-              '<legend>03 / 模式</legend>' +
+              '<legend>05 / 模式</legend>' +
               '<div class="segmented">' +
                 '<label class="seg-option"><input type="radio" name="mode" value="practice" checked><span><strong>练习模式</strong><small>每题提交后立刻看解析</small></span></label>' +
                 '<label class="seg-option"><input type="radio" name="mode" value="exam"><span><strong>考试模式</strong><small>限时 1.2 分钟/题，交卷后判分</small></span></label>' +
               '</div>' +
             '</fieldset>' +
           '</div>' +
+          '<div class="setup-pool-bar" id="setup-pool-bar"><span>当前条件匹配题池</span><strong>' + RAW.length + ' 题可用</strong></div>' +
           '<div class="modal-actions">' +
             '<button class="btn btn-ghost btn-sm" type="button" data-action="close-modal">先不组了</button>' +
             '<button class="btn btn-primary" type="submit">' + icon("play") + '生成并开始</button>' +
@@ -2353,6 +2511,7 @@
         '</form>' +
       '</div>'
     );
+    updateSetupPoolCounter();
   }
 
   function openSettings() {
@@ -2360,10 +2519,11 @@
     pendingConfirm = null;
     const theme = state.theme;
     const goal = state.settings.dailyGoal || 20;
+    const soundOn = !!state.settings.sound;
     openModal(
       '<div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title">' +
         '<div class="modal-head">' +
-        '<div><p class="eyebrow"><span class="dot"></span>PREFERENCES & DATA</p><h2 id="settings-title">设置与数据</h2><p>学习进度默认只保存在当前浏览器，不会上传。你可以导出备份，或导入到另一台设备。</p></div>' +
+        '<div><p class="eyebrow"><span class="dot"></span>PREFERENCES & DATA</p><h2 id="settings-title">设置与数据</h2><p>学习进度与个人笔记默认只保存在当前浏览器，不会上传。你可以导出备份，或导入到另一台设备。</p></div>' +
           '<button class="icon-btn modal-close" type="button" data-action="close-modal" aria-label="关闭设置" data-autofocus>' + icon("x") + '</button>' +
         '</div>' +
         '<div class="settings-list">' +
@@ -2373,30 +2533,35 @@
               '<label class="pill-choice"><input type="radio" name="theme-choice" value="dark"' + (theme === "dark" ? " checked" : "") + '><span>' + icon("moon") + '深色</span></label>' +
             '</div>' +
           '</div>' +
+          '<div class="settings-row"><div class="settings-row-info"><strong>触感交互音效</strong><span>纯浏览器合成的轻触、连击升调与翻卡反馈，零外链依赖。</span></div>' +
+            '<div class="settings-options">' +
+              '<label class="pill-choice"><input type="radio" name="sound-choice" value="off"' + (!soundOn ? " checked" : "") + '><span>' + icon("volume-off") + '静音</span></label>' +
+              '<label class="pill-choice"><input type="radio" name="sound-choice" value="on"' + (soundOn ? " checked" : "") + '><span>' + icon("volume-on") + '开启</span></label>' +
+            '</div>' +
+          '</div>' +
           '<div class="settings-row"><div class="settings-row-info"><strong>每日目标</strong><span>显示在首页“今日进度”的圆环中，不影响实际练习内容。</span></div>' +
             '<div class="settings-options">' +
               [10, 15, 20, 30].map((n) => '<label class="pill-choice"><input type="radio" name="goal-choice" value="' + n + '"' + (Number(goal) === n ? " checked" : "") + '><span>' + n + ' 题</span></label>').join("") +
             '</div>' +
           '</div>' +
-          '<div class="settings-row"><div class="settings-row-info"><strong>学习数据</strong><span>已记录 ' + state.attempts.length + ' 次作答、' + state.sessions.length + ' 组练习。导出文件不包含任何账号信息。</span></div>' +
+          '<div class="settings-row"><div class="settings-row-info"><strong>学习数据</strong><span>已记录 ' + state.attempts.length + ' 次作答、' + state.sessions.length + ' 组练习、' + Object.keys(state.notes || {}).length + ' 条笔记。</span></div>' +
             '<div class="settings-data-actions">' +
               '<button class="btn btn-soft btn-sm" type="button" data-action="export-data">' + icon("download") + '导出进度</button>' +
               '<button class="btn btn-soft btn-sm" type="button" data-action="import-data">' + icon("upload") + '导入进度</button>' +
               '<input id="import-file" type="file" accept="application/json,.json" hidden>' +
             '</div>' +
           '</div>' +
-          '<div class="settings-row"><div class="settings-row-info"><strong>快捷键</strong><span>只用键盘也能连续刷题；随时按 Ctrl / ⌘ + K 打开命令面板。</span></div>' +
+          '<div class="settings-row"><div class="settings-row-info"><strong>快捷键</strong><span>支持练习、闪卡、演算纸与专注模式全键盘操作。</span></div>' +
             '<div class="shortcut-grid">' +
-              '<div><kbd>A</kbd><kbd>B</kbd><kbd>C</kbd><kbd>D</kbd> 选择选项</div>' +
-              '<div><kbd>1</kbd>–<kbd>4</kbd> 选择选项</div>' +
+              '<div><kbd>1</kbd>–<kbd>4</kbd> / <kbd>A</kbd>–<kbd>D</kbd> 选择选项</div>' +
               '<div><kbd>Enter</kbd> 提交 / 下一题</div>' +
-              '<div><kbd>←</kbd><kbd>→</kbd> 上一题 / 下一题</div>' +
-              '<div><kbd>B</kbd> 收藏当前题</div>' +
-              '<div><kbd>/</kbd> 在题库中聚焦搜索</div>' +
+              '<div><kbd>S</kbd> 打开演算纸与位换算器</div>' +
+              '<div><kbd>F</kbd> 切换练习专注模式</div>' +
+              '<div><kbd>Space</kbd> 闪卡翻面 · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 评级</div>' +
               '<div><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd> 打开命令面板</div>' +
             '</div>' +
           '</div>' +
-          '<div class="settings-row"><div class="settings-row-info"><strong>清空所有学习记录</strong><span>将删除作答历史、错题本、收藏、练习进度和设置。此操作不可恢复。</span></div>' +
+          '<div class="settings-row"><div class="settings-row-info"><strong>清空所有学习记录</strong><span>将删除作答历史、错题本、收藏、笔记、练习进度和设置。此操作不可恢复。</span></div>' +
             '<button class="danger-link" type="button" data-action="reset-data">清空全部数据</button>' +
           '</div>' +
         '</div>' +
@@ -2411,6 +2576,13 @@
       applyTheme();
       saveState();
       refreshOnModalClose = true;
+    } else if (target.name === "sound-choice") {
+      state.settings.sound = target.value === "on";
+      if (window.KERNEL_FX && window.KERNEL_FX.sound) {
+        window.KERNEL_FX.sound.setEnabled(state.settings.sound);
+        if (state.settings.sound) window.KERNEL_FX.sound.tick();
+      }
+      saveState();
     } else if (target.name === "goal-choice") {
       state.settings.dailyGoal = Number(target.value) || 20;
       saveState();
@@ -2442,14 +2614,17 @@
     if (!parsed.srs && !parsed.attempts && !parsed.sessions) throw new Error("invalid");
     const base = defaultState();
     const merged = Object.assign(base, parsed);
-    merged.settings = Object.assign({ dailyGoal: 20 }, parsed.settings || {});
+    merged.settings = Object.assign({ dailyGoal: 20, sound: false }, parsed.settings || {});
     merged.srs = parsed.srs && typeof parsed.srs === "object" ? parsed.srs : {};
     merged.attempts = Array.isArray(parsed.attempts) ? parsed.attempts : [];
     merged.sessions = Array.isArray(parsed.sessions) ? parsed.sessions : [];
     merged.daily = parsed.daily && typeof parsed.daily === "object" ? parsed.daily : {};
     merged.bookmarks = Array.isArray(parsed.bookmarks) ? parsed.bookmarks.filter((id) => BY_ID.has(id)) : [];
     merged.mistakes = parsed.mistakes && typeof parsed.mistakes === "object" ? parsed.mistakes : {};
+    merged.notes = parsed.notes && typeof parsed.notes === "object" ? parsed.notes : {};
+    merged.bestCombo = Number(parsed.bestCombo) || 0;
     merged.theme = parsed.theme === "dark" ? "dark" : "light";
+    merged.settings.sound = !!merged.settings.sound;
     if (![10, 15, 20, 30].includes(Number(merged.settings.dailyGoal))) merged.settings.dailyGoal = 20;
     if (merged.current && Array.isArray(merged.current.questions)) {
       merged.current.activeSince = null;
@@ -2520,15 +2695,24 @@
     home: "内核 KERNEL/OS · 操作系统刷题系统",
     practice: "练习 · 内核 KERNEL/OS",
     result: "练习结果 · 内核 KERNEL/OS",
+    flashcards: "3D 记忆闪卡 · 内核 KERNEL/OS",
+    lab: "内核实验室 · 内核 KERNEL/OS",
     bank: "题库 · 内核 KERNEL/OS",
     mistakes: "错题本 · 内核 KERNEL/OS",
     stats: "学情 · 内核 KERNEL/OS"
   };
-  const ROUTES = ["home", "practice", "result", "bank", "mistakes", "stats"];
+  const ROUTES = ["home", "practice", "result", "flashcards", "lab", "bank", "mistakes", "stats"];
 
   function parseRoute() {
     const raw = (location.hash || "#/home").replace(/^#\/?/, "").split(/[?/]/)[0] || "home";
     return ROUTES.includes(raw) ? raw : "home";
+  }
+
+  function parseHashParam(name) {
+    const qIndex = (location.hash || "").indexOf("?");
+    if (qIndex < 0) return "";
+    const params = new URLSearchParams(location.hash.slice(qIndex + 1));
+    return params.get(name) || "";
   }
 
   function updateHeader() {
@@ -2550,9 +2734,12 @@
     }
     const label = document.getElementById("header-start-label");
     if (label) label.textContent = liveCurrent() ? "继续练习" : "开始刷题";
-    body.classList.remove("route-home", "route-practice", "route-result", "route-bank", "route-mistakes", "route-stats");
+    body.classList.remove("route-home", "route-practice", "route-result", "route-flashcards", "route-lab", "route-bank", "route-mistakes", "route-stats");
     body.classList.add("route-" + route);
     document.title = TITLES[route] || TITLES.home;
+    if (window.KERNEL_FX && window.KERNEL_FX.syncNavPill) {
+      requestAnimationFrame(() => window.KERNEL_FX.syncNavPill(false));
+    }
   }
 
   function go(hash) {
@@ -2754,10 +2941,22 @@
       revealObserver.disconnect();
       revealObserver = null;
     }
+    if (window.KERNEL_FX && window.KERNEL_FX.unmountHeroCanvas) {
+      window.KERNEL_FX.unmountHeroCanvas();
+    }
     if (route === "home") {
       setupHeroMotion();
       setupMagneticButtons();
       setupHomeReveals();
+      if (window.KERNEL_FX && window.KERNEL_FX.mountHeroCanvas) {
+        window.KERNEL_FX.mountHeroCanvas(app.querySelector(".hero"));
+      }
+    }
+    if (window.KERNEL_FX && window.KERNEL_FX.setupSpotlights) {
+      window.KERNEL_FX.setupSpotlights(app);
+    }
+    if ((route === "home" || route === "stats") && window.KERNEL_FX && window.KERNEL_FX.animateKpis) {
+      window.KERNEL_FX.animateKpis(app);
     }
     updateHeroParallax();
     updatePageProgress();
@@ -2767,9 +2966,15 @@
     opts = opts || {};
     const previousRendered = lastRenderedRoute;
     const next = parseRoute();
-    if (route === "practice" && next !== "practice" && liveCurrent()) {
-      pauseCurrent();
-      saveState();
+    if (route === "practice" && next !== "practice") {
+      body.classList.remove("is-zen");
+      if (liveCurrent()) {
+        pauseCurrent();
+        saveState();
+      }
+    }
+    if (route === "lab" && next !== "lab" && window.KERNEL_LAB) {
+      window.KERNEL_LAB.stop();
     }
     route = next;
     if (route === "practice" && state.current && state.current.finished) {
@@ -2784,6 +2989,19 @@
       renderPractice({ focus: false });
     } else if (route === "result") {
       renderResult();
+    } else if (route === "flashcards") {
+      if (window.KERNEL_CARDS) {
+        const src = parseHashParam("source");
+        if (src) window.KERNEL_CARDS.setSource(src);
+        app.innerHTML = window.KERNEL_CARDS.render();
+        window.KERNEL_CARDS.mount();
+      }
+    } else if (route === "lab") {
+      if (window.KERNEL_LAB) {
+        const tool = parseHashParam("tool") || "cpu";
+        window.KERNEL_LAB.setTool(tool);
+        app.innerHTML = window.KERNEL_LAB.render();
+      }
     } else if (route === "bank") {
       renderBank();
     } else if (route === "mistakes") {
@@ -2950,17 +3168,24 @@
       toast("至少选择一章，才能组卷。");
       return;
     }
+    const types = fd.getAll("types");
+    const source = fd.get("source") || "all";
+    const scope = fd.get("scope") || "all";
     let count = Number(fd.get("count")) || 15;
     const exam = fd.get("mode") === "exam";
-    const poolCount = RAW.filter((q) => chapters.includes(q.ch)).length;
+    const poolCount = filterPoolForSetup(chapters, { types: types, source: source, scope: scope }).length;
     count = Math.min(count, poolCount);
-    const ids = customSessionIds(chapters, count);
+    const ids = customSessionIds(chapters, count, { types: types, source: source, scope: scope });
     if (!ids.length) {
-      toast("这些章节没有可用题目。", "error");
+      toast("当前筛选条件下没有可用题目。", "error");
       return;
     }
-    const all = chapters.length === CHAPTERS.length;
-    const title = all ? (exam ? "全真模拟卷" : "八章混合练习") : (exam ? "章节自测卷 · " + chapters.length + " 章" : "章节练习 · " + chapters.length + " 章");
+    const all = chapters.length === CHAPTERS.length && source === "all" && scope === "all";
+    const title = source === "homework"
+      ? (exam ? "学习通作业模拟卷" : "学习通作业精练")
+      : all
+        ? (exam ? "全真模拟卷" : "八章混合练习")
+        : (exam ? "定向自测卷 · " + ids.length + " 题" : "定向练习 · " + ids.length + " 题");
     closeModal();
     requestSession({
       ids: ids,
@@ -3103,6 +3328,59 @@
       case "reset-data":
         resetAllData();
         break;
+      case "open-lab-tool": {
+        closeModal();
+        closeMenu();
+        const tool = el.dataset.tool || "cpu";
+        go("#/lab?tool=" + encodeURIComponent(tool));
+        break;
+      }
+      case "open-flashcards": {
+        closeModal();
+        closeMenu();
+        const src = el.dataset.source || "smart";
+        go("#/flashcards?source=" + encodeURIComponent(src));
+        break;
+      }
+      case "open-scratchpad":
+      case "toggle-scratchpad":
+        if (window.KERNEL_LAB && window.KERNEL_LAB.toggleScratchpad) {
+          window.KERNEL_LAB.toggleScratchpad();
+          document.querySelectorAll('[data-action="toggle-scratchpad"]').forEach((b) => {
+            b.classList.toggle("is-active", window.KERNEL_LAB.isScratchpadOpen());
+          });
+        }
+        break;
+      case "toggle-zen": {
+        const nextZen = !body.classList.contains("is-zen");
+        body.classList.toggle("is-zen", nextZen);
+        if (window.KERNEL_FX && window.KERNEL_FX.sound) window.KERNEL_FX.sound.tick();
+        if (route === "practice") renderPractice({ keepScroll: true, focus: false });
+        toast(nextZen ? "已进入专注模式，按 F 或 Esc 退出。" : "已退出专注模式。");
+        break;
+      }
+      case "kinetic-jump": {
+        const jump = el.dataset.jump || "";
+        if (jump.startsWith("lab:")) {
+          go("#/lab?tool=" + encodeURIComponent(jump.slice(4)));
+        } else if (jump.startsWith("ch:")) {
+          ui.bank = { search: "", ch: jump.slice(3), type: "all", status: "all", page: 1 };
+          go("#/bank");
+        }
+        break;
+      }
+      case "bank-practice-filtered": {
+        const list = filteredBank();
+        if (!list.length) return;
+        const ids = list.slice(0, 30).map((q) => q.id);
+        requestSession({
+          ids: ids,
+          mode: "custom",
+          title: "题库筛选练习 · " + ids.length + " 题",
+          exam: false
+        });
+        break;
+      }
       default:
         break;
     }
@@ -3149,7 +3427,16 @@
 
   function handleInput(e) {
     const t = e.target;
-    if (t && t.matches && t.matches(".fill-blank")) handleFillChange(t);
+    if (!t) return;
+    if (t.matches && t.matches(".fill-blank")) handleFillChange(t);
+    if (t.matches && t.matches(".note-textarea") && t.dataset.noteQid) {
+      const qid = t.dataset.noteQid;
+      const val = t.value.trim();
+      if (!state.notes || typeof state.notes !== "object") state.notes = {};
+      if (val) state.notes[qid] = t.value;
+      else delete state.notes[qid];
+      saveState();
+    }
   }
 
   function handleChange(e) {
@@ -3159,8 +3446,12 @@
       handleImportFile(t);
       return;
     }
-    if (t.name === "theme-choice" || t.name === "goal-choice") {
+    if (t.name === "theme-choice" || t.name === "goal-choice" || t.name === "sound-choice") {
       applySettingsChange(t);
+      return;
+    }
+    if (t.closest && t.closest("#setup-form")) {
+      updateSetupPoolCounter();
       return;
     }
     if (t.matches && t.matches(".options input")) {
@@ -3220,12 +3511,38 @@
       return;
     }
     const hardControl = t && t.closest ? t.closest('button, a, select, textarea, input:not([type="radio"]):not([type="checkbox"]), [contenteditable="true"]') : null;
+    if (e.key === "Escape") {
+      if (window.KERNEL_LAB && window.KERNEL_LAB.isScratchpadOpen && window.KERNEL_LAB.isScratchpadOpen()) {
+        e.preventDefault();
+        window.KERNEL_LAB.toggleScratchpad(false);
+        return;
+      }
+      if (body.classList.contains("is-zen")) {
+        e.preventDefault();
+        body.classList.remove("is-zen");
+        if (route === "practice") renderPractice({ keepScroll: true, focus: false });
+        return;
+      }
+    }
     if (hardControl) return;
+    if (route === "flashcards" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (window.KERNEL_CARDS && window.KERNEL_CARDS.handleKeydown(e)) return;
+    }
     if (route !== "practice") return;
     const s = liveCurrent();
     if (!s) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const q = currentQuestion(s);
+    if (e.key === "s" || e.key === "S") {
+      e.preventDefault();
+      handleAction("toggle-scratchpad");
+      return;
+    }
+    if (e.key === "f" || e.key === "F") {
+      e.preventDefault();
+      handleAction("toggle-zen");
+      return;
+    }
     if (t && t.matches && t.matches('input[type="radio"]') && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
       return;
     }
@@ -3321,11 +3638,15 @@
       const themeLabel = state.theme === "dark" ? "切换到浅色模式" : "切换到深色模式";
       return [
         { kind: "命令", icon: "target", title: "开始今日练习", sub: "按到期复习与错题生成 15 题", keys: "daily today practice 今日 练习", run: startDaily },
+        { kind: "命令", icon: "cpu", title: "打开内核实验室", sub: "CPU 调度 / 页面置换 / 银行家 / 磁盘寻道实时模拟", keys: "lab simulator cpu page banker disk 实验 模拟 甘特 belady 银行家 磁盘", run: () => go("#/lab") },
+        { kind: "命令", icon: "layers", title: "开始 3D 记忆闪卡", sub: "空间翻面 + 左右拖拽手势速刷", keys: "flashcard card deck 闪卡 翻卡 记忆", run: () => go("#/flashcards") },
+        { kind: "命令", icon: "edit", title: "打开演算纸与位换算器", sub: "支持幂次、KB/MB/GB 算式、进制与 OS 公式速查", keys: "scratchpad calc math bit 演算 计算器 进制 公式", run: () => { if (window.KERNEL_LAB) window.KERNEL_LAB.toggleScratchpad(true); } },
         { kind: "命令", icon: "trophy", title: "随机模拟卷", sub: "20 题 · 24 分钟 · 交卷后统一批改", keys: "random exam 模拟 考试", run: startRandomExam },
-        { kind: "命令", icon: "sliders", title: "自定义组卷", sub: "选择章节、题型、题量与模式", keys: "setup custom 组卷 章节", run: openSetup },
+        { kind: "命令", icon: "sliders", title: "自定义组卷", sub: "选择章节、题型、来源、范围与模式", keys: "setup custom 组卷 章节", run: openSetup },
         { kind: "命令", icon: "search", title: "打开题库", sub: "搜索 / 筛选 " + RAW.length + " 道题", keys: "bank question 题库 搜索", run: () => go("#/bank") },
         { kind: "命令", icon: "alert", title: "打开错题本", sub: "集中重做做错的题", keys: "mistake wrong 错题", run: () => go("#/mistakes") },
-        { kind: "命令", icon: "chart", title: "查看学情", sub: "正确率、章节进度与 14 天轨迹", keys: "stats progress 学情", run: () => go("#/stats") },
+        { kind: "命令", icon: "chart", title: "查看学情与 320 题内存位图", sub: "八章雷达图、掌握位图与 14 天轨迹", keys: "stats progress radar bitmap 学情 雷达 位图", run: () => go("#/stats") },
+        { kind: "命令", icon: state.settings.sound ? "volume-on" : "volume-off", title: state.settings.sound ? "关闭交互音效" : "开启触感交互音效", sub: "Web Audio 机械轻触与连击升调反馈", keys: "sound audio mute 音效 声音 静音", run: () => { state.settings.sound = !state.settings.sound; if (window.KERNEL_FX && window.KERNEL_FX.sound) { window.KERNEL_FX.sound.setEnabled(state.settings.sound); if (state.settings.sound) window.KERNEL_FX.sound.tick(); } saveState(); toast(state.settings.sound ? "已开启触感交互音效。" : "已关闭交互音效。"); } },
         { kind: "命令", icon: state.theme === "dark" ? "sun" : "moon", title: themeLabel, sub: "当前主题：" + (state.theme === "dark" ? "深色" : "浅色"), keys: "theme dark light 主题 深色 浅色", run: () => { state.theme = state.theme === "dark" ? "light" : "dark"; applyTheme(); saveState(); toast(state.theme === "dark" ? "已切换到深色模式。" : "已切换到浅色模式。"); } },
         { kind: "命令", icon: "spark", title: "重播 Cold Boot", sub: "清除今日标记，回到首页重新开机", keys: "boot replay 重播 开机 开场", run: () => { try { localStorage.removeItem("kernel-os-boot-day"); } catch (e) {} if (location.hash && location.hash !== "#/home") location.hash = "#/home"; window.setTimeout(() => location.reload(), 90); } },
         { kind: "命令", icon: "sliders", title: "设置与数据", sub: "每日目标、导出、导入与清空", keys: "settings export import 设置 导出 导入", run: openSettings }
@@ -3494,10 +3815,63 @@
      ======================================================================== */
   function init() {
     applyTheme();
+    if (window.KERNEL_FX && window.KERNEL_FX.sound) {
+      window.KERNEL_FX.sound.setEnabled(!!state.settings.sound);
+    }
+    if (window.KERNEL_CARDS && window.KERNEL_CARDS.init) {
+      window.KERNEL_CARDS.init({
+        getAllQuestions: () => RAW,
+        getChapters: () => CHAPTERS,
+        getState: () => state,
+        toggleBookmark: toggleBookmark,
+        recordFlashcard: (q, rating) => {
+          const now = Date.now();
+          const prev = state.srs[q.id] || { level: 0, seen: 0, correct: 0, wrong: 0, due: 0, last: 0 };
+          const ok = rating !== "again";
+          const nextLevel = rating === "known"
+            ? Math.min(5, (prev.level || 0) + 1)
+            : rating === "hard"
+              ? Math.max(1, prev.level || 1)
+              : 0;
+          state.srs[q.id] = {
+            level: nextLevel,
+            due: now + INTERVALS[nextLevel] * DAY,
+            last: now,
+            seen: (prev.seen || 0) + 1,
+            correct: (prev.correct || 0) + (ok ? 1 : 0),
+            wrong: (prev.wrong || 0) + (ok ? 0 : 1)
+          };
+          state.attempts.push({ qid: q.id, ok: ok, ts: now, ch: q.ch, type: q.type, topic: q.topic });
+          const dk = dateKey(now);
+          const day = state.daily[dk] || (state.daily[dk] = { total: 0, correct: 0, seconds: 0 });
+          day.total += 1;
+          if (ok) day.correct += 1;
+          if (rating === "known") delete state.mistakes[q.id];
+          else if (rating === "again") {
+            state.mistakes[q.id] = { wrong: [], ts: now, count: ((state.mistakes[q.id] || {}).count || 0) + 1 };
+          }
+          updateHeader();
+          saveState();
+        }
+      });
+    }
     updateHeader();
     tickTimer();
     startTimer();
     setupCommandPalette();
+
+    const soundToggle = document.getElementById("sound-toggle");
+    if (soundToggle) {
+      soundToggle.addEventListener("click", () => {
+        state.settings.sound = !state.settings.sound;
+        if (window.KERNEL_FX && window.KERNEL_FX.sound) {
+          window.KERNEL_FX.sound.setEnabled(state.settings.sound);
+          if (state.settings.sound) window.KERNEL_FX.sound.tick();
+        }
+        saveState();
+        toast(state.settings.sound ? "已开启触感交互音效。" : "已静音。");
+      });
+    }
 
     document.addEventListener("click", handleClick);
     document.addEventListener("change", handleChange);

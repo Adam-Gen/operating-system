@@ -13,6 +13,7 @@
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/fonts-embedded.css">
   <link rel="stylesheet" href="assets/styles.css">
+  <link rel="stylesheet" href="assets/enhancements.css">
   <script>
     try {
       var saved = JSON.parse(localStorage.getItem("kernel-os-v1") || "null");
@@ -44,6 +45,9 @@
   <script defer src="data/ch7.js"></script>
   <script defer src="data/ch8.js"></script>
   <script defer src="data/homework.js"></script>
+  <script defer src="assets/fx.js"></script>
+  <script defer src="assets/lab.js"></script>
+  <script defer src="assets/flashcards.js"></script>
   <script defer src="assets/app.js"></script>
 </head>
 <body>
@@ -103,6 +107,11 @@
       <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.2"/><rect x="14" y="4" width="6" height="6" rx="1.2"/><rect x="4" y="14" width="6" height="6" rx="1.2"/><rect x="14" y="14" width="6" height="6" rx="1.2"/></symbol>
       <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.8 3.5 19h17zM12 9v5M12 16.8h.01"/></symbol>
       <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 2.5c.4 5.2 4.3 9.1 9.5 9.5-5.2.4-9.1 4.3-9.5 9.5-.4-5.2-4.3-9.1-9.5-9.5 5.2-.4 9.1-4.3 9.5-9.5z"/></symbol>
+      <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="0.8"/><path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/></symbol>
+      <symbol id="i-volume-on" viewBox="0 0 24 24"><path d="M11 5.5 6.5 9H3.5v6h3l4.5 3.5z"/><path d="M15.5 8.8a5 5 0 0 1 0 6.4M18.4 6a8.8 8.8 0 0 1 0 12"/></symbol>
+      <symbol id="i-volume-off" viewBox="0 0 24 24"><path d="M11 5.5 6.5 9H3.5v6h3l4.5 3.5z"/><path d="m16 9 5 6M21 9l-5 6"/></symbol>
+      <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M8 4H4v4M16 4h4v4M4 16v4h4M20 16v4h-4"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4.2L19.5 8.7 15.3 4.5 4 15.8zM13.2 6.6l4.2 4.2"/></symbol>
     </defs>
   </svg>
 
@@ -121,6 +130,8 @@
       <nav class="site-nav" aria-label="主导航">
         <a class="nav-link" data-nav="home" href="#/home">首页</a>
         <a class="nav-link" data-nav="practice" href="#/practice">练习</a>
+        <a class="nav-link" data-nav="flashcards" href="#/flashcards">闪卡</a>
+        <a class="nav-link" data-nav="lab" href="#/lab">实验<span class="nav-new-dot" aria-hidden="true"></span></a>
         <a class="nav-link" data-nav="bank" href="#/bank">题库</a>
         <a class="nav-link" data-nav="mistakes" href="#/mistakes">错题<span class="nav-count" id="nav-mistake-count" hidden>0</span></a>
         <a class="nav-link" data-nav="stats" href="#/stats">学情</a>
@@ -130,6 +141,9 @@
         <button class="cmd-open" id="command-open" type="button" aria-label="打开命令面板" aria-haspopup="dialog" aria-controls="command-dialog" aria-expanded="false" aria-keyshortcuts="Meta+K Control+K" title="命令面板 · Ctrl/⌘ K">
           <svg aria-hidden="true"><use href="#i-search"></use></svg>
           <span class="cmd-open-key" id="cmd-open-key" aria-hidden="true">Ctrl K</span>
+        </button>
+        <button class="icon-btn" id="sound-toggle" type="button" aria-label="开启交互音效" aria-pressed="false" title="触感交互音效">
+          <svg aria-hidden="true"><use id="sound-icon" href="#i-volume-off"></use></svg>
         </button>
         <button class="icon-btn" id="theme-toggle" type="button" aria-label="切换到深色模式" title="切换主题">
           <svg aria-hidden="true"><use id="theme-icon" href="#i-moon"></use></svg>
@@ -158,9 +172,11 @@
     <nav class="mobile-nav" aria-label="移动端主导航">
       <a href="#/home" data-mobile-nav="home"><span class="mono-label">01</span><span>首页</span></a>
       <a href="#/practice" data-mobile-nav="practice"><span class="mono-label">02</span><span>练习</span></a>
-      <a href="#/bank" data-mobile-nav="bank"><span class="mono-label">03</span><span>题库</span></a>
-      <a href="#/mistakes" data-mobile-nav="mistakes"><span class="mono-label">04</span><span>错题</span></a>
-      <a href="#/stats" data-mobile-nav="stats"><span class="mono-label">05</span><span>学情</span></a>
+      <a href="#/flashcards" data-mobile-nav="flashcards"><span class="mono-label">03</span><span>闪卡</span></a>
+      <a href="#/lab" data-mobile-nav="lab"><span class="mono-label">04</span><span>内核实验室</span></a>
+      <a href="#/bank" data-mobile-nav="bank"><span class="mono-label">05</span><span>题库</span></a>
+      <a href="#/mistakes" data-mobile-nav="mistakes"><span class="mono-label">06</span><span>错题</span></a>
+      <a href="#/stats" data-mobile-nav="stats"><span class="mono-label">07</span><span>学情</span></a>
     </nav>
     <div class="mobile-menu-foot">
       <p>320 道题 · 8 章 · 22 份课件 + 4 套作业</p>

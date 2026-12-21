@@ -28,6 +28,9 @@ for (const q of questions) {
   if (!Array.isArray(q.opts)) errors.push(q.id + ": opts");
   if (q.type === "fill") {
     if (!Array.isArray(q.blanks) || !q.blanks.length) errors.push(q.id + ": blanks");
+    if (q.blankLabels && (q.blankLabels.length !== q.blanks.length || q.blankLabels.some((label) => !label.trim()))) {
+      errors.push(q.id + ": invalid blank labels");
+    }
     for (const accepted of q.blanks || []) {
       if (!Array.isArray(accepted) || !accepted.length || accepted.some((x) => !String(x).trim())) errors.push(q.id + ": bad blank answer");
     }
@@ -48,6 +51,19 @@ for (const q of questions) {
     if (q.type === "multi" && q.a.length < 2) errors.push(q.id + ": multi must have at least two answers");
     if (q.type === "judge" && (q.opts.length !== 2 || q.a.length !== 1)) errors.push(q.id + ": judge format");
   }
+}
+
+for (const [set, count] of [[5, 20], [6, 24]]) {
+  const items = questions.filter((q) => q.id.startsWith("hw" + set + "-"));
+  if (items.length !== count || items.reduce((sum, q) => sum + q.score, 0) !== 100) {
+    errors.push("hw" + set + ": unexpected question count or total points");
+  }
+  items.forEach((q, i) => {
+    if (q.suite !== "homework" || q.id !== "hw" + set + "-" + String(i + 1).padStart(2, "0") ||
+        !q.src.includes("练习" + set + "-") || !q.src.includes("第 " + (i + 1) + " 题 · " + q.score + " 分")) {
+      errors.push(q.id + ": inconsistent homework source");
+    }
+  });
 }
 
 const byCh = {};

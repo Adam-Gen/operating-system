@@ -4759,6 +4759,17 @@ h2[tabindex="-1"]:focus {
   line-height: 1.45;
 }
 
+.homework-sets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0;
+}
+
+.explanation-text, .detail-answer p, .review-exp, .mistake-exp, .fc-exp {
+  white-space: pre-line;
+}
+
 .fill-grid {
   display: grid;
   grid-template-columns: repeat(var(--fill-cols, 2), minmax(0, 1fr));
@@ -4819,7 +4830,6 @@ h2[tabindex="-1"]:focus {
   font-family: var(--font-mono);
   font-size: 10.5px;
   letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
 .fill-control {

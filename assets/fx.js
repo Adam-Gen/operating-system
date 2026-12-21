@@ -3,7 +3,7 @@
 
   /* ==========================================================================
      KERNEL/OS — Motion, Signal Bus Canvas, Fluid Nav Pill, Tactile Web Audio,
-     Interactive 8-Axis Radar Chart & 320-Cell Kernel Memory Bitmap
+     Interactive 8-Axis Radar Chart & Kernel Memory Bitmap
      ========================================================================== */
 
   function esc(v) {
@@ -486,7 +486,7 @@
   }
 
   /* --------------------------------------------------------------------------
-     6. 320-Question Kernel Memory Allocation Bitmap (for Stats)
+     6. Kernel Memory Allocation Bitmap (for Stats)
      -------------------------------------------------------------------------- */
   function renderMemoryMapCard(allQuestions, chapters, state) {
     const byCh = new Map();
@@ -517,7 +517,7 @@
 
     return '<div class="panel-card stats-col-12 mem-panel">' +
       '<div class="panel-head">' +
-        '<div><p class="eyebrow">MEMORY BITMAP · 0x000 — 0x13F</p><h3>320 题内核页框掌握位图</h3><p>每格对应 1 道真题。点击任意色块直接查看题干、解析与笔记。</p></div>' +
+        '<div><p class="eyebrow">MEMORY BITMAP · 0x000 — 0x' + (globalAddr - 1).toString(16).toUpperCase().padStart(3, "0") + '</p><h3>' + globalAddr + ' 题内核页框掌握位图</h3><p>每格对应 1 道真题。点击任意色块直接查看题干、解析与笔记。</p></div>' +
         '<div class="mem-legend">' +
           '<span><i class="ml-unseen"></i>未作答</span>' +
           '<span><i class="ml-learn"></i>学习中</span>' +

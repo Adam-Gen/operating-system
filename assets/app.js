@@ -9,6 +9,8 @@
 
   const CHAPTERS = BANK.chapters;
   const RAW = BANK.questions.sort((a, b) => a.ch - b.ch);
+  const HOMEWORK = RAW.filter((q) => q.suite === "homework");
+  const HOMEWORK_SETS = [...new Set(HOMEWORK.map((q) => q.id.split("-")[0].slice(2)))].sort((a, b) => a - b);
   const BY_ID = new Map(RAW.map((q) => [q.id, q]));
   const BY_CH = Array.from({ length: CHAPTERS.length + 1 }, () => []);
   RAW.forEach((q) => BY_CH[q.ch].push(q));
@@ -225,6 +227,10 @@
     if (!arr.some((v) => String(v || "").trim())) return "未作答";
     if (q.blanks.length === 1) return String(arr[0] || "").trim() || "未作答";
     return arr.map((v, i) => (i + 1) + "." + (String(v || "").trim() || "—")).join("；");
+  }
+
+  function answerHeading(q) {
+    return q.provisional ? "参考答案（待批阅）" : "正确答案";
   }
 
   function correctAnswerLabel(q) {
@@ -1214,12 +1220,12 @@
             '<span class="hero-line reveal" style="--d:50ms">把操作系统，</span>' +
             '<span class="hero-line reveal" style="--d:100ms">刷成<span class="mark">肌肉记忆</span></span>' +
           '</h1>' +
-          '<p class="hero-lede reveal" style="--d:170ms">从 <strong>22 份课堂课件和 4 套学习通作业</strong>里整理出 <strong>' + RAW.length + ' 道题</strong>。每道题都有解析、出处和复习节奏，让练习不再是“做过就忘”。</p>' +
+          '<p class="hero-lede reveal" style="--d:170ms">从 <strong>22 份课堂课件和 ' + HOMEWORK_SETS.length + ' 套学习通作业</strong>里整理出 <strong>' + RAW.length + ' 道题</strong>。每道题都有解析、出处和复习节奏，让练习不再是“做过就忘”。</p>' +
           '<div class="hero-actions reveal" style="--d:230ms">' + heroPrimary + '</div>' +
           '<div class="hero-meta reveal" style="--d:290ms">' +
             '<span><strong>' + RAW.length + '</strong>道精选题</span>' +
             '<span><strong>8</strong>章全覆盖</span>' +
-            '<span><strong>4</strong>套学习通作业</span>' +
+            '<span><strong>' + HOMEWORK_SETS.length + '</strong>套学习通作业</span>' +
           '</div>' +
         '</div>' +
         '<div class="hero-stage">' +
@@ -1397,16 +1403,16 @@
         cls += ok ? " is-correct" : " is-wrong";
         result = '<span class="fill-result">' + icon(ok ? "check" : "x") + '</span>';
       }
-      const label = q.blanks.length > 1 ? "空缺 " + (i + 1) : "答案";
+      const label = q.blankLabels ? q.blankLabels[i] : (q.blanks.length > 1 ? "空缺 " + (i + 1) : "答案");
       if (shared) {
         const opts = q.opts.map((opt, j) =>
           '<option value="' + LETTERS[j] + '"' + (normalizeText(value) === normalizeText(LETTERS[j]) ? " selected" : "") + '>' + LETTERS[j] + " · " + esc(opt) + '</option>'
         ).join("");
-        return '<label class="' + cls + '"><span class="fill-label">' + label + '</span><span class="fill-control">' +
+        return '<label class="' + cls + '"><span class="fill-label">' + esc(label) + '</span><span class="fill-control">' +
           '<select class="fill-blank" data-blank="' + i + '" aria-label="' + esc(label) + '"' + (submitted ? " disabled" : "") + '><option value="">选择</option>' + opts + '</select>' + result +
           '</span></label>';
       }
-      return '<label class="' + cls + '"><span class="fill-label">' + label + '</span><span class="fill-control">' +
+      return '<label class="' + cls + '"><span class="fill-label">' + esc(label) + '</span><span class="fill-control">' +
         '<input class="fill-blank" data-blank="' + i + '" type="text" value="' + esc(value) + '"' + (numeric ? ' inputmode="decimal"' : "") +
         ' autocomplete="off" aria-label="' + esc(label) + '"' + (submitted ? " disabled" : "") + '>' + result +
         '</span></label>';
@@ -1537,11 +1543,11 @@
           '<div class="explanation-head">' +
             '<span class="verdict-icon">' + icon(correct ? "check" : "x") + '</span>' +
             '<div class="explanation-title"><span class="mono-label">' + (correct ? "CORRECT" : "NOT QUITE") + '</span><h3>' + (correct ? "回答正确，继续推进。" : "差一点，把这条补上。") + '</h3></div>' +
-            '<span class="answer-key">正确答案 · ' + esc(answerLabel) + '</span>' +
+            '<span class="answer-key">' + answerHeading(q) + ' · ' + esc(answerLabel) + '</span>' +
           '</div>' +
           '<p class="explanation-text">' + esc(q.exp) + '</p>' +
           '<div class="explanation-meta">' +
-            '<span>' + icon("book-open") + '课件出处 · ' + esc(q.src) + '</span>' +
+            '<span>' + icon("book-open") + '题目出处 · ' + esc(q.src) + '</span>' +
             '<span>' + icon("target") + '知识点 · ' + esc(q.topic) + '</span>' +
           '</div>' +
           (labMatch ? '<button class="lab-jump-btn" type="button" data-action="open-lab-tool" data-tool="' + labMatch.tool + '">' + icon("cpu") + '<span>' + labMatch.label + '</span>' + icon("arrow-right") + '</button>' : '') +
@@ -1776,7 +1782,7 @@
             contextOptionsMarkup(q) +
             '<div class="review-answer-row">' +
               '<span class="review-answer is-wrong">你的答案 · ' + esc(answerText(q, ans)) + '</span>' +
-              '<span class="review-answer is-correct">正确答案 · ' + esc(correctAnswerText(q)) + '</span>' +
+              '<span class="review-answer is-correct">' + answerHeading(q) + ' · ' + esc(correctAnswerText(q)) + '</span>' +
             '</div>' +
             '<p class="review-exp">' + esc(q.exp) + '</p>' +
             '<p class="review-more mono">' + esc(q.src) + '</p>' +
@@ -1837,7 +1843,8 @@
      ======================================================================== */
   function filteredBank() {
     const f = ui.bank;
-    const needle = f.search.trim().toLowerCase();
+    const needle = f.search.trim().toLowerCase().replace(/^练习\s+(\d+)$/, "练习$1");
+    const assignment = /^练习(\d+)$/.exec(needle);
     let list = RAW.filter((q) => {
       if (f.ch !== "all" && q.ch !== Number(f.ch)) return false;
       if (f.type !== "all" && q.type !== f.type) return false;
@@ -1847,13 +1854,15 @@
       if (f.status === "mastered" && !(st && (st.level || 0) >= 3)) return false;
       if (f.status === "wrong" && !state.mistakes[q.id]) return false;
       if (f.status === "bookmarked" && !state.bookmarks.includes(q.id)) return false;
+      if (assignment) return q.id.startsWith("hw" + assignment[1] + "-");
       if (needle) {
         const hay = [q.q, q.exp, q.topic, q.src, q.opts.join(" "), (q.blanks || []).flat().join(" ")].join(" ").toLowerCase();
         if (!hay.includes(needle)) return false;
       }
       return true;
     });
-    if (f.status === "wrong") {
+    if (assignment) list.sort((a, b) => a.id.split("-")[1] - b.id.split("-")[1]);
+    else if (f.status === "wrong") {
       list = list.slice().sort((a, b) => ((state.mistakes[b.id] || {}).ts || 0) - ((state.mistakes[a.id] || {}).ts || 0));
     }
     return list;
@@ -1898,7 +1907,12 @@
     ui.bank.page = clamp(ui.bank.page, 1, pages);
     const page = ui.bank.page;
     const slice = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-    const summary = '<div class="bank-summary"><span>匹配到 <strong>' + total + '</strong> 道题 · 第 ' + page + ' / ' + pages + ' 页</span>' +
+    const shortcuts = /^(学习通|练习\s*\d+)$/.test(ui.bank.search.trim())
+      ? '<div class="homework-sets" role="group" aria-label="选择学习通作业">' + HOMEWORK_SETS.map((n) =>
+          '<button class="btn btn-sm ' + (ui.bank.search.replace(/\s/g, "") === "练习" + n ? "btn-primary" : "btn-soft") + '" type="button" data-action="bank-homework" data-set="' + esc(n) + '">练习 ' + esc(n) + '</button>'
+        ).join("") + '</div>'
+      : "";
+    const summary = shortcuts + '<div class="bank-summary"><span>匹配到 <strong>' + total + '</strong> 道题 · 第 ' + page + ' / ' + pages + ' 页</span>' +
       '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">' +
         (total > 0 ? '<button class="btn btn-primary btn-sm" type="button" data-action="bank-practice-filtered">' + icon("play") + '开练这 ' + Math.min(total, 30) + ' 题</button>' : '') +
         (ui.bank.search || ui.bank.ch !== "all" || ui.bank.type !== "all" || ui.bank.status !== "all" ? '<button class="text-link" type="button" data-action="bank-reset">' + icon("rotate") + '清空筛选</button>' : '<span class="mono-label">SORTED BY CHAPTER</span>') +
@@ -1952,10 +1966,10 @@
 
   function renderBank() {
     const f = ui.bank;
-    const hwCount = RAW.filter((q) => q.suite === "homework").length;
+    const hwCount = HOMEWORK.length;
     app.innerHTML = '<div class="view page-view bank-view">' +
       '<div class="page-head">' +
-        '<div><p class="eyebrow"><span class="dot"></span>题库 / QUESTION BANK</p><h1>' + RAW.length + ' 道题，<br class="mobile-break"><em>全都有据可查</em>。</h1><p>按章节、题型、掌握状态筛选。每道题都附解析与出处（课件页码或学习通作业）；搜索支持题干、选项、知识点和出处，输入“学习通”可只看作业题。</p></div>' +
+        '<div><p class="eyebrow"><span class="dot"></span>题库 / QUESTION BANK</p><h1>' + RAW.length + ' 道题，<br class="mobile-break"><em>全都有据可查</em>。</h1><p>按章节、题型、掌握状态筛选。每道题都附解析与出处（课件页码或学习通作业）；搜索支持题干、选项、知识点和出处，点击“学习通作业”可按练习编号筛选。</p></div>' +
         '<div class="page-head-aside"><button class="btn btn-soft btn-sm" type="button" data-action="bank-homework">' + icon("book-open") + '学习通作业 ' + hwCount + '</button><button class="btn btn-outline btn-sm" type="button" data-action="open-setup">' + icon("sliders") + '按条件组卷</button></div>' +
       '</div>' +
       '<div class="bank-tools">' +
@@ -2023,7 +2037,7 @@
         '<p class="detail-q">' + esc(q.q) + '</p>' +
         optionsHtml +
         '<div class="detail-answer" id="detail-answer" hidden>' +
-          '<h3>正确答案 · ' + esc(answerLabel) + '</h3>' +
+          '<h3>' + answerHeading(q) + ' · ' + esc(answerLabel) + '</h3>' +
           '<p>' + esc(q.exp) + '</p>' +
           '<p class="mono" style="color:var(--muted);font-size:12px">' + esc(q.src) + ' · ' + (st ? "答对 " + (st.correct || 0) + " 次 · 答错 " + (st.wrong || 0) + " 次" : "尚未作答") + '</p>' +
           (labMatch ? '<button class="lab-jump-btn" type="button" data-action="open-lab-tool" data-tool="' + labMatch.tool + '">' + icon("cpu") + '<span>' + labMatch.label + '</span>' + icon("arrow-right") + '</button>' : '') +
@@ -2088,7 +2102,7 @@
         contextOptionsMarkup(q) +
         '<div class="mistake-compare">' +
           '<div class="answer-box is-wrong"><span class="mono-label">你的答案</span><strong>' + esc(rawAnswerText(q, rec.wrong || [])) + '</strong></div>' +
-          '<div class="answer-box is-correct"><span class="mono-label">正确答案</span><strong>' + esc(rawCorrectText(q)) + '</strong></div>' +
+          '<div class="answer-box is-correct"><span class="mono-label">' + answerHeading(q) + '</span><strong>' + esc(rawCorrectText(q)) + '</strong></div>' +
         '</div>' +
         '<p class="mistake-exp">' + esc(q.exp) + '</p>' +
         (state.notes && state.notes[q.id] ? '<div class="fc-note-box" style="margin-bottom:12px"><span class="mono-label">我的笔记</span><p>' + esc(state.notes[q.id]) + '</p></div>' : '') +
@@ -2140,11 +2154,11 @@
       : "";
     if (!state.attempts.length) {
       app.innerHTML = '<div class="view page-view stats-view">' +
-        '<div class="page-head"><div><p class="eyebrow"><span class="dot"></span>学情 / LEARNING ANALYTICS</p><h1>你的学习，<br class="mobile-break">正在<em>形成曲线</em>。</h1><p>完成一组练习或闪卡后，这里会自动点亮八章能力雷达与 320 题内核页框位图。</p></div></div>' +
+        '<div class="page-head"><div><p class="eyebrow"><span class="dot"></span>学情 / LEARNING ANALYTICS</p><h1>你的学习，<br class="mobile-break">正在<em>形成曲线</em>。</h1><p>完成一组练习或闪卡后，这里会自动点亮八章能力雷达与 ' + RAW.length + ' 题内核页框位图。</p></div></div>' +
         emptyState({
           icon: "chart",
           title: "还没有作答记录",
-          copy: "先做一组 15 道混合题，或点下方 320 题内核位图里的任意页框直接抽查。",
+          copy: "先做一组 15 道混合题，或点下方 " + RAW.length + " 题内核位图里的任意页框直接抽查。",
           buttons: '<div class="hero-actions" style="justify-content:center"><button class="btn btn-primary" type="button" data-action="start-daily">开始今日练习' + icon("arrow-right") + '</button><button class="btn btn-outline" type="button" data-action="open-flashcards" data-source="smart">3D 记忆闪卡</button></div>'
         }) +
         '<div class="stats-grid" style="margin-top:24px">' + memMapHtml + '</div>' +
@@ -3302,7 +3316,7 @@
         renderBank();
         break;
       case "bank-homework":
-        ui.bank = { search: "学习通", ch: "all", type: "all", status: "all", page: 1 };
+        ui.bank = { search: el.dataset.set ? "练习" + el.dataset.set : "学习通", ch: "all", type: "all", status: "all", page: 1 };
         renderBank();
         scrollToTopInstant();
         break;
@@ -3645,7 +3659,7 @@
         { kind: "命令", icon: "sliders", title: "自定义组卷", sub: "选择章节、题型、来源、范围与模式", keys: "setup custom 组卷 章节", run: openSetup },
         { kind: "命令", icon: "search", title: "打开题库", sub: "搜索 / 筛选 " + RAW.length + " 道题", keys: "bank question 题库 搜索", run: () => go("#/bank") },
         { kind: "命令", icon: "alert", title: "打开错题本", sub: "集中重做做错的题", keys: "mistake wrong 错题", run: () => go("#/mistakes") },
-        { kind: "命令", icon: "chart", title: "查看学情与 320 题内存位图", sub: "八章雷达图、掌握位图与 14 天轨迹", keys: "stats progress radar bitmap 学情 雷达 位图", run: () => go("#/stats") },
+        { kind: "命令", icon: "chart", title: "查看学情与 " + RAW.length + " 题内存位图", sub: "八章雷达图、掌握位图与 14 天轨迹", keys: "stats progress radar bitmap 学情 雷达 位图", run: () => go("#/stats") },
         { kind: "命令", icon: state.settings.sound ? "volume-on" : "volume-off", title: state.settings.sound ? "关闭交互音效" : "开启触感交互音效", sub: "Web Audio 机械轻触与连击升调反馈", keys: "sound audio mute 音效 声音 静音", run: () => { state.settings.sound = !state.settings.sound; if (window.KERNEL_FX && window.KERNEL_FX.sound) { window.KERNEL_FX.sound.setEnabled(state.settings.sound); if (state.settings.sound) window.KERNEL_FX.sound.tick(); } saveState(); toast(state.settings.sound ? "已开启触感交互音效。" : "已关闭交互音效。"); } },
         { kind: "命令", icon: state.theme === "dark" ? "sun" : "moon", title: themeLabel, sub: "当前主题：" + (state.theme === "dark" ? "深色" : "浅色"), keys: "theme dark light 主题 深色 浅色", run: () => { state.theme = state.theme === "dark" ? "light" : "dark"; applyTheme(); saveState(); toast(state.theme === "dark" ? "已切换到深色模式。" : "已切换到浅色模式。"); } },
         { kind: "命令", icon: "spark", title: "重播 Cold Boot", sub: "清除今日标记，回到首页重新开机", keys: "boot replay 重播 开机 开场", run: () => { try { localStorage.removeItem("kernel-os-boot-day"); } catch (e) {} if (location.hash && location.hash !== "#/home") location.hash = "#/home"; window.setTimeout(() => location.reload(), 90); } },

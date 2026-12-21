@@ -2,7 +2,7 @@ window.OS_BANK = {
   meta: {
     name: "内核 KERNEL/OS",
     subtitle: "操作系统刷题系统",
-    edition: "2026 · 22 份课堂课件 + 4 套学习通作业",
+    edition: "2026 · 22 份课堂课件 + 6 套学习通作业",
     version: 1
   },
   chapters: [

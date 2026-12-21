@@ -9,6 +9,8 @@
 
   const CHAPTERS = BANK.chapters;
   const RAW = BANK.questions.sort((a, b) => a.ch - b.ch);
+  const SLIDES = RAW.filter((q) => q.slide);
+  const SLIDE_LECTURES = [...new Set(SLIDES.map((q) => q.slide[0]))].sort((a, b) => a - b);
   const HOMEWORK = RAW.filter((q) => q.suite === "homework");
   const HOMEWORK_SETS = [...new Set(HOMEWORK.map((q) => q.id.split("-")[0].slice(2)))].sort((a, b) => a - b);
   const BY_ID = new Map(RAW.map((q) => [q.id, q]));
@@ -642,6 +644,7 @@
       if (!chapters.includes(q.ch)) return false;
       if (types && !types.includes(q.type)) return false;
       if (source === "homework" && q.suite !== "homework") return false;
+      if (source === "slides" && !q.slide) return false;
       if (source === "lecture" && q.suite === "homework") return false;
       if (scope === "mistakes" && !state.mistakes[q.id]) return false;
       if (scope === "bookmarked" && !state.bookmarks.includes(q.id)) return false;
@@ -1424,7 +1427,7 @@
       : "";
     return bankHtml +
       '<div class="fill-grid' + (q.blanks.length === 1 ? " is-single" : "") + '" style="--fill-cols:' + cols + '">' + fields + '</div>' +
-      (shared ? '<p class="fill-hint">从 A–' + LETTERS[q.opts.length - 1] + ' 中选择每个空缺对应的操作，注意互斥与同步信号量的先后顺序。</p>' : "");
+      (shared ? '<p class="fill-hint">从 A–' + LETTERS[q.opts.length - 1] + ' 中选择每个空缺对应的答案。</p>' : "");
   }
 
   function sortMarkup(q, selected, submitted) {
@@ -1841,7 +1844,17 @@
   /* ========================================================================
      Question bank
      ======================================================================== */
+  // Slide exercises follow the order of the PDFs, including multi-page problems.
+  function slideFilter() {
+    return /^课件原题(?:\s*第\s*(\d+)\s*讲)?$/.exec(ui.bank.search.trim());
+  }
+
+  function bankPracticeCount(total) {
+    return slideFilter() ? total : Math.min(total, 30);
+  }
+
   function filteredBank() {
+    const slides = slideFilter();
     const f = ui.bank;
     const needle = f.search.trim().toLowerCase().replace(/^练习\s+(\d+)$/, "练习$1");
     const assignment = /^练习(\d+)$/.exec(needle);
@@ -1854,14 +1867,16 @@
       if (f.status === "mastered" && !(st && (st.level || 0) >= 3)) return false;
       if (f.status === "wrong" && !state.mistakes[q.id]) return false;
       if (f.status === "bookmarked" && !state.bookmarks.includes(q.id)) return false;
+      if (slides) return q.slide && (!slides[1] || q.slide[0] === Number(slides[1]));
       if (assignment) return q.id.startsWith("hw" + assignment[1] + "-");
       if (needle) {
-        const hay = [q.q, q.exp, q.topic, q.src, q.opts.join(" "), (q.blanks || []).flat().join(" ")].join(" ").toLowerCase();
+        const hay = [q.id, q.q, q.exp, q.topic, q.src, q.opts.join(" "), (q.blanks || []).flat().join(" ")].join(" ").toLowerCase();
         if (!hay.includes(needle)) return false;
       }
       return true;
     });
-    if (assignment) list.sort((a, b) => a.id.split("-")[1] - b.id.split("-")[1]);
+    if (slides) list.sort((a, b) => a.slide[0] - b.slide[0] || a.slide[1] - b.slide[1]);
+    else if (assignment) list.sort((a, b) => a.id.split("-")[1] - b.id.split("-")[1]);
     else if (f.status === "wrong") {
       list = list.slice().sort((a, b) => ((state.mistakes[b.id] || {}).ts || 0) - ((state.mistakes[a.id] || {}).ts || 0));
     }
@@ -1907,14 +1922,23 @@
     ui.bank.page = clamp(ui.bank.page, 1, pages);
     const page = ui.bank.page;
     const slice = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-    const shortcuts = /^(学习通|练习\s*\d+)$/.test(ui.bank.search.trim())
+    const slides = slideFilter();
+    let shortcuts = /^(学习通|练习\s*\d+)$/.test(ui.bank.search.trim())
       ? '<div class="homework-sets" role="group" aria-label="选择学习通作业">' + HOMEWORK_SETS.map((n) =>
           '<button class="btn btn-sm ' + (ui.bank.search.replace(/\s/g, "") === "练习" + n ? "btn-primary" : "btn-soft") + '" type="button" data-action="bank-homework" data-set="' + esc(n) + '">练习 ' + esc(n) + '</button>'
         ).join("") + '</div>'
       : "";
+    if (slides) {
+      shortcuts = '<div class="homework-sets" role="group" aria-label="选择课件讲次">' +
+        [0, ...SLIDE_LECTURES].map((n) =>
+          '<button class="btn btn-sm ' + (Number(slides[1] || 0) === n ? "btn-primary" : "btn-soft") +
+          '" type="button" data-action="bank-slides" data-lecture="' + n + '">' +
+          (n ? '第 ' + n + ' 讲' : '全部讲次') + '</button>'
+        ).join("") + '</div><p class="detail-hint">按课件页码排列。部分题目调整了措辞或选项，综合题改为分步填空。</p>';
+    }
     const summary = shortcuts + '<div class="bank-summary"><span>匹配到 <strong>' + total + '</strong> 道题 · 第 ' + page + ' / ' + pages + ' 页</span>' +
       '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">' +
-        (total > 0 ? '<button class="btn btn-primary btn-sm" type="button" data-action="bank-practice-filtered">' + icon("play") + '开练这 ' + Math.min(total, 30) + ' 题</button>' : '') +
+        (total > 0 ? '<button class="btn btn-primary btn-sm" type="button" data-action="bank-practice-filtered">' + icon("play") + '开练这 ' + bankPracticeCount(total) + ' 题</button>' : '') +
         (ui.bank.search || ui.bank.ch !== "all" || ui.bank.type !== "all" || ui.bank.status !== "all" ? '<button class="text-link" type="button" data-action="bank-reset">' + icon("rotate") + '清空筛选</button>' : '<span class="mono-label">SORTED BY CHAPTER</span>') +
       '</div>' +
     '</div>';
@@ -1969,11 +1993,11 @@
     const hwCount = HOMEWORK.length;
     app.innerHTML = '<div class="view page-view bank-view">' +
       '<div class="page-head">' +
-        '<div><p class="eyebrow"><span class="dot"></span>题库 / QUESTION BANK</p><h1>' + RAW.length + ' 道题，<br class="mobile-break"><em>全都有据可查</em>。</h1><p>按章节、题型、掌握状态筛选。每道题都附解析与出处（课件页码或学习通作业）；搜索支持题干、选项、知识点和出处，点击“学习通作业”可按练习编号筛选。</p></div>' +
-        '<div class="page-head-aside"><button class="btn btn-soft btn-sm" type="button" data-action="bank-homework">' + icon("book-open") + '学习通作业 ' + hwCount + '</button><button class="btn btn-outline btn-sm" type="button" data-action="open-setup">' + icon("sliders") + '按条件组卷</button></div>' +
+        '<div><p class="eyebrow"><span class="dot"></span>题库 / QUESTION BANK</p><h1>' + RAW.length + ' 道题，<br class="mobile-break"><em>全都有据可查</em>。</h1><p>按章节、题型或掌握状态筛选。选择「课件原题」按讲次练习，选择「学习通作业」按作业编号练习。</p></div>' +
+        '<div class="page-head-aside"><button class="btn btn-soft btn-sm" type="button" data-action="bank-slides">' + icon("book-open") + '课件原题 ' + SLIDES.length + '</button><button class="btn btn-soft btn-sm" type="button" data-action="bank-homework">' + icon("book-open") + '学习通作业 ' + hwCount + '</button><button class="btn btn-outline btn-sm" type="button" data-action="open-setup">' + icon("sliders") + '按条件组卷</button></div>' +
       '</div>' +
       '<div class="bank-tools">' +
-        '<label class="search-box"><span class="sr-only">搜索题目</span>' + icon("search") + '<input id="bank-search" type="search" placeholder="搜索题干、知识点、出处（如：学习通）…" value="' + esc(f.search) + '" autocomplete="off"><kbd class="search-shortcut" aria-hidden="true">/</kbd></label>' +
+        '<label class="search-box"><span class="sr-only">搜索题目</span>' + icon("search") + '<input id="bank-search" type="search" placeholder="搜索题号、题干、知识点、出处…" value="' + esc(f.search) + '" autocomplete="off"><kbd class="search-shortcut" aria-hidden="true">/</kbd></label>' +
         '<label class="filter-field"><span>章节 / CHAPTER</span><select id="bank-ch" aria-label="按章节筛选">' +
           '<option value="all"' + (f.ch === "all" ? " selected" : "") + '>全部 8 章</option>' +
           CHAPTERS.map((c) => '<option value="' + c.id + '"' + (String(f.ch) === String(c.id) ? " selected" : "") + '>第 ' + c.id + ' 章 · ' + esc(c.short) + '</option>').join("") +
@@ -2491,7 +2515,7 @@
             '<fieldset class="fieldset">' +
               '<legend>03 / 来源与范围</legend>' +
               '<div class="choice-grid" style="margin-bottom:8px">' +
-                [["all", "全部来源"], ["lecture", "课堂课件"], ["homework", "学习通作业"]].map(([k, lbl]) =>
+                [["all", "全部来源"], ["lecture", "全部课件题"], ["slides", "课件原题"], ["homework", "学习通作业"]].map(([k, lbl]) =>
                   '<label class="choice-chip"><input type="radio" name="source" value="' + k + '"' + (k === "all" ? " checked" : "") + '><span>' + lbl + '</span></label>'
                 ).join("") +
               '</div>' +
@@ -3017,6 +3041,10 @@
         app.innerHTML = window.KERNEL_LAB.render();
       }
     } else if (route === "bank") {
+      if (parseHashParam("source") === "slides") {
+        ui.bank = { search: "课件原题", ch: "all", type: "all", status: "all", page: 1 };
+        history.replaceState(null, "", "#/bank");
+      }
       renderBank();
     } else if (route === "mistakes") {
       renderMistakes();
@@ -3195,8 +3223,9 @@
       return;
     }
     const all = chapters.length === CHAPTERS.length && source === "all" && scope === "all";
-    const title = source === "homework"
-      ? (exam ? "学习通作业模拟卷" : "学习通作业精练")
+    const sourceName = { homework: "学习通作业", slides: "课件原题" }[source];
+    const title = sourceName
+      ? sourceName + (exam ? "模拟卷" : "精练")
       : all
         ? (exam ? "全真模拟卷" : "八章混合练习")
         : (exam ? "定向自测卷 · " + ids.length + " 题" : "定向练习 · " + ids.length + " 题");
@@ -3315,6 +3344,13 @@
         ui.bank = { search: "", ch: "all", type: "all", status: "all", page: 1 };
         renderBank();
         break;
+      case "bank-slides": {
+        const lecture = Number(el.dataset.lecture);
+        ui.bank = { search: "课件原题" + (lecture ? " 第" + lecture + "讲" : ""), ch: "all", type: "all", status: "all", page: 1 };
+        renderBank();
+        scrollToTopInstant();
+        break;
+      }
       case "bank-homework":
         ui.bank = { search: el.dataset.set ? "练习" + el.dataset.set : "学习通", ch: "all", type: "all", status: "all", page: 1 };
         renderBank();
@@ -3386,11 +3422,11 @@
       case "bank-practice-filtered": {
         const list = filteredBank();
         if (!list.length) return;
-        const ids = list.slice(0, 30).map((q) => q.id);
+        const ids = list.slice(0, bankPracticeCount(list.length)).map((q) => q.id);
         requestSession({
           ids: ids,
           mode: "custom",
-          title: "题库筛选练习 · " + ids.length + " 题",
+          title: (slideFilter() ? ui.bank.search.trim() : "题库筛选练习") + " · " + ids.length + " 题",
           exam: false
         });
         break;

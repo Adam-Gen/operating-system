@@ -66,6 +66,24 @@ for (const [set, count] of [[5, 20], [6, 24]]) {
   });
 }
 
+const slideIndex = fs.readFileSync(path.join(root, "data", "slide-exercises.md"), "utf8");
+const slideRows = [...slideIndex.matchAll(/^\| 第 (\d+) 讲 \| (\d+)(?:–\d+)? \| [^|]+ \| (c\d+-\d+) \|/gm)];
+const pages = new Map(slideRows.map(([, lecture, page, id]) => [id, lecture + ":" + page]));
+const slides = questions.filter((q) => q.slide);
+if (slideRows.length !== 56 || pages.size !== 56 || new Set(pages.values()).size !== 56 || slides.length !== 56) {
+  errors.push("expected 56 unique slide exercises and matching index entries");
+}
+for (const [lecture, count] of [[4, 1], [8, 1], [9, 19], [14, 13], [21, 22]]) {
+  if (slides.filter((q) => q.slide[0] === lecture).length !== count) errors.push("unexpected exercise count for lecture " + lecture);
+}
+for (const q of slides) {
+  if (!Array.isArray(q.slide) || q.slide.length !== 2 || !q.slide.every(Number.isInteger) ||
+      pages.get(q.id) !== q.slide.join(":") || q.suite === "homework" ||
+      !new RegExp("第" + q.slide[0] + "讲 p\\." + q.slide[1] + "(?!\\d)").test(q.src)) {
+    errors.push(q.id + ": slide source mismatch");
+  }
+}
+
 const byCh = {};
 const byType = {};
 for (const q of questions) {

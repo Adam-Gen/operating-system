@@ -2575,6 +2575,68 @@ input:focus-visible + .opt-key {
   stroke-linejoin: round;
 }
 
+.explanation-ppt,
+.review-ppt,
+.mistake-ppt {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.explanation-ppt {
+  margin: 0 0 12px;
+}
+
+.review-ppt {
+  margin: 10px 0 0;
+  padding: 7px 11px;
+  background: var(--surface-2);
+  font-size: 12.5px;
+}
+
+.mistake-ppt {
+  margin: 0 0 12px;
+  padding: 7px 11px;
+  background: var(--surface-2);
+  font-size: 12.5px;
+}
+
+.explanation-ppt strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.explanation-ppt svg,
+.review-ppt svg,
+.mistake-ppt svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  margin-top: 3px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--ink);
+}
+
+.detail-answer .explanation-ppt.is-compact {
+  margin: 0 0 10px;
+  padding: 8px 11px;
+  background: var(--surface);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
 .practice-side {
   position: sticky;
   top: calc(var(--header-h) + 16px);

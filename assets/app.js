@@ -1156,7 +1156,7 @@
       q: "某进程的时间片用完了，它会进入什么状态？",
       opts: ["阻塞态", "就绪态", "终止态", "创建态"],
       answer: 1,
-      ok: "时间片用完 → 就绪态，等待下次调度。",
+      ok: "时间片用完 → 就绪态，等待下次调度。（PPT 出处：第2讲《进程的基本概念》p.12–16）",
       no: "再想想：时间片用完只是让出处理机，并没有等待某个事件。"
     },
     {
@@ -1164,7 +1164,7 @@
       q: "哪种页面置换算法可能产生 Belady 异常？",
       opts: ["LRU", "OPT", "FIFO", "Clock"],
       answer: 2,
-      ok: "FIFO 可能产生 Belady 异常：帧数增加，缺页反而变多。",
+      ok: "FIFO 可能产生 Belady 异常：帧数增加，缺页反而变多。（PPT 出处：第13讲《存储器管理4》p.8，Belady 异常为教材延伸）",
       no: "再想想：Belady 异常和页面进入内存的先后顺序有关。"
     },
     {
@@ -1172,7 +1172,7 @@
       q: "系统处于安全状态意味着什么？",
       opts: ["一定不会死锁", "一定已经死锁", "存在安全序列", "资源已经耗尽"],
       answer: 2,
-      ok: "安全状态 = 存在安全序列，按该序列推进，所有进程都能完成。",
+      ok: "安全状态 = 存在安全序列，按该序列推进，所有进程都能完成。（PPT 出处：第8讲《处理机调度与死锁3》p.11–12）",
       no: "再想想：安全状态讨论的是「是否存在一种推进顺序」。"
     }
   ];
@@ -1554,6 +1554,7 @@
             '<span class="answer-key">' + answerHeading(q) + ' · ' + esc(answerLabel) + '</span>' +
           '</div>' +
           '<p class="explanation-text">' + esc(q.exp) + '</p>' +
+          (q.ppt ? '<p class="explanation-ppt">' + icon("layers") + '<span><strong>PPT 知识点出处</strong> · ' + esc(q.ppt) + '</span></p>' : '') +
           '<div class="explanation-meta">' +
             '<span>' + icon("book-open") + '题目出处 · ' + esc(q.src) + '</span>' +
             '<span>' + icon("target") + '知识点 · ' + esc(q.topic) + '</span>' +
@@ -1793,6 +1794,7 @@
               '<span class="review-answer is-correct">' + answerHeading(q) + ' · ' + esc(correctAnswerText(q)) + '</span>' +
             '</div>' +
             '<p class="review-exp">' + esc(q.exp) + '</p>' +
+            (q.ppt ? '<p class="review-ppt">' + icon("layers") + '<span>PPT 知识点出处 · ' + esc(q.ppt) + '</span></p>' : '') +
             '<p class="review-more mono">' + esc(q.src) + '</p>' +
           '</article>';
         }).join("")
@@ -1879,7 +1881,7 @@
       if (slides) return (slides.review ? isReview(q) : q.slide) && (!slides.lecture || q.slide[0] === slides.lecture);
       if (assignment) return q.id.startsWith("hw" + assignment[1] + "-");
       if (needle) {
-        const hay = [q.id, q.q, q.exp, q.topic, q.src, q.opts.join(" "), (q.blanks || []).flat().join(" ")].join(" ").toLowerCase();
+        const hay = [q.id, q.q, q.exp, q.topic, q.src, q.ppt || "", q.opts.join(" "), (q.blanks || []).flat().join(" ")].join(" ").toLowerCase();
         if (!hay.includes(needle)) return false;
       }
       return true;
@@ -2081,6 +2083,7 @@
         '<div class="detail-answer" id="detail-answer" hidden>' +
           '<h3>' + answerHeading(q) + ' · ' + esc(answerLabel) + '</h3>' +
           '<p>' + esc(q.exp) + '</p>' +
+          (q.ppt ? '<p class="explanation-ppt is-compact">' + icon("layers") + '<span><strong>PPT 知识点出处</strong> · ' + esc(q.ppt) + '</span></p>' : '') +
           '<p class="mono" style="color:var(--muted);font-size:12px">' + esc(q.src) + ' · ' + (st ? "答对 " + (st.correct || 0) + " 次 · 答错 " + (st.wrong || 0) + " 次" : "尚未作答") + '</p>' +
           (labMatch ? '<button class="lab-jump-btn" type="button" data-action="open-lab-tool" data-tool="' + labMatch.tool + '">' + icon("cpu") + '<span>' + labMatch.label + '</span>' + icon("arrow-right") + '</button>' : '') +
         '</div>' +
@@ -2147,6 +2150,7 @@
           '<div class="answer-box is-correct"><span class="mono-label">' + answerHeading(q) + '</span><strong>' + esc(rawCorrectText(q)) + '</strong></div>' +
         '</div>' +
         '<p class="mistake-exp">' + esc(q.exp) + '</p>' +
+        (q.ppt ? '<p class="mistake-ppt">' + icon("layers") + '<span>PPT 知识点出处 · ' + esc(q.ppt) + '</span></p>' : '') +
         (state.notes && state.notes[q.id] ? '<div class="fc-note-box" style="margin-bottom:12px"><span class="mono-label">我的笔记</span><p>' + esc(state.notes[q.id]) + '</p></div>' : '') +
         '<div class="mistake-foot">' +
           '<span class="mistake-src">' + esc(q.src) + '</span>' +
@@ -3733,7 +3737,7 @@
       if (!query) return [];
       const hits = [];
       for (const q of RAW) {
-        const hay = [q.q, q.exp, q.topic, q.src, q.id, (q.opts || []).join(" "), (q.blanks || []).flat().join(" ")].join(" ").toLowerCase();
+        const hay = [q.q, q.exp, q.topic, q.src, q.ppt || "", q.id, (q.opts || []).join(" "), (q.blanks || []).flat().join(" ")].join(" ").toLowerCase();
         if (!hay.includes(query)) continue;
         const chapter = CH_MAP.get(q.ch);
         hits.push({

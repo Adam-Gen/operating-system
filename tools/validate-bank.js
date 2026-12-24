@@ -16,11 +16,63 @@ const bank = ctx.window.OS_BANK;
 const questions = bank.questions;
 const errors = [];
 const ids = new Set();
+const PPT_DECKS = {
+  1: ["操作系统引论", 51],
+  2: ["进程的基本概念", 31],
+  3: ["进程同步", 30],
+  4: ["经典进程同步问题", 21],
+  5: ["进程通信线程", 29],
+  6: ["处理机调度与死锁1", 31],
+  7: ["处理机调度与死锁2", 27],
+  8: ["处理机调度与死锁3", 29],
+  9: ["复习1", 27],
+  10: ["存储器管理1", 30],
+  11: ["存储器管理2", 31],
+  12: ["存储器管理3", 30],
+  13: ["存储器管理4", 28],
+  14: ["复习2", 21],
+  15: ["输入输出系统1", 31],
+  16: ["输入输出系统2", 30],
+  17: ["文件管理1", 29],
+  18: ["文件管理2", 31],
+  19: ["文件管理3", 31],
+  20: ["文件管理4", 31],
+  21: ["复习3", 27],
+  22: ["复习4", 12]
+};
+
 for (const q of questions) {
   if (ids.has(q.id)) errors.push("duplicate id: " + q.id);
   ids.add(q.id);
-  for (const key of ["id", "ch", "topic", "type", "diff", "q", "exp", "src"]) {
+  for (const key of ["id", "ch", "topic", "type", "diff", "q", "exp", "src", "ppt"]) {
     if (q[key] === undefined) errors.push(q.id + ": missing " + key);
+  }
+  if (typeof q.ppt !== "string" || !q.ppt.trim()) {
+    errors.push(q.id + ": empty ppt");
+  } else {
+    const pptRefs = [...q.ppt.matchAll(/第(\d+)讲《([^》]+)》p\.([0-9–、-]+)/g)];
+    if (!pptRefs.length) errors.push(q.id + ": ppt missing lecture/page ref");
+    for (const [, lecStr, title, pageBlob] of pptRefs) {
+      const meta = PPT_DECKS[Number(lecStr)];
+      if (!meta) errors.push(q.id + ": ppt unknown lecture " + lecStr);
+      else {
+        if (meta[0] !== title) errors.push(q.id + ": ppt title mismatch " + title);
+        for (const pm of pageBlob.matchAll(/\d+/g)) {
+          const p = Number(pm[0]);
+          if (p < 1 || p > meta[1]) errors.push(q.id + ": ppt page out of range " + lecStr + ":" + p);
+        }
+      }
+    }
+    for (const [, lecStr, pageBlob] of q.ppt.matchAll(/第(\d+)讲\s+p\.([0-9–、-]+)/g)) {
+      const meta = PPT_DECKS[Number(lecStr)];
+      if (!meta) errors.push(q.id + ": ppt unknown bare lecture " + lecStr);
+      else {
+        for (const pm of pageBlob.matchAll(/\d+/g)) {
+          const p = Number(pm[0]);
+          if (p < 1 || p > meta[1]) errors.push(q.id + ": ppt bare page out of range " + lecStr + ":" + p);
+        }
+      }
+    }
   }
   if (!["single", "multi", "judge", "fill", "sort"].includes(q.type)) errors.push(q.id + ": unknown type");
   if (q.ch < 1 || q.ch > 8) errors.push(q.id + ": bad chapter");
@@ -90,5 +142,5 @@ for (const q of questions) {
   byCh[q.ch] = (byCh[q.ch] || 0) + 1;
   byType[q.type] = (byType[q.type] || 0) + 1;
 }
-console.log(JSON.stringify({ total: questions.length, byCh, byType, errors }, null, 2));
+console.log(JSON.stringify({ total: questions.length, pptChecked: questions.filter((q) => typeof q.ppt === "string" && q.ppt.trim()).length, byCh, byType, errors }, null, 2));
 if (errors.length) process.exit(1);

@@ -202,6 +202,7 @@
                 '<div class="fc-back-body">' +
                   '<div class="fc-ans-banner"><strong>' + esc(answerSummary(q)) + '</strong></div>' +
                   '<p class="fc-exp">' + esc(q.exp) + '</p>' +
+                  (q.ppt ? '<p class="fc-ppt">' + icon("layers") + '<span>PPT 知识点出处 · ' + esc(q.ppt) + '</span></p>' : '') +
                   (note ? '<div class="fc-note-box"><span class="mono-label">我的笔记</span><p>' + esc(note) + '</p></div>' : '') +
                   (labMatch ? '<button class="fc-lab-link" type="button" data-action="open-lab-tool" data-tool="' + labMatch.tool + '">' + icon("spark") + '<span>' + labMatch.label + '</span>' + icon("arrow-right") + '</button>' : '') +
                 '</div>' +
